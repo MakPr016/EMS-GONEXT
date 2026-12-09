@@ -68,6 +68,28 @@ export async function api<T = unknown>(path: string, opts: Options = {}): Promis
   return data as T;
 }
 
+/** Sends a file as the raw request body (image uploads). Same refresh-and-retry as api(). */
+export async function apiUpload<T = unknown>(path: string, file: Blob, retry = true): Promise<T> {
+  const res = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": file.type || "application/octet-stream" },
+    body: file,
+  });
+  if (res.status === 401 && retry && (await refreshSession())) return apiUpload<T>(path, file, false);
+  const text = await res.text();
+  let data: { error?: ApiErrorBody } = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    // non-JSON error page (e.g. a proxy's 413)
+  }
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.error ?? { code: "http_" + res.status, message: res.status === 413 ? "That file is too large" : res.statusText || "Upload failed" });
+  }
+  return data as T;
+}
+
 export type User = {
   id: string;
   email: string;

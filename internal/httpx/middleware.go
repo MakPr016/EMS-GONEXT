@@ -48,6 +48,7 @@ type settings struct {
 	skipMaintenance bool
 	noBypass        bool
 	limits          []ratelimit.Rule
+	contentTypes    []string
 }
 
 // Option configures Wrap.
@@ -65,6 +66,12 @@ func SkipMaintenance() Option { return func(s *settings) { s.skipMaintenance = t
 
 // NoBypass refuses operator bypass tokens (the Cashfree webhook must never be bypassed).
 func NoBypass() Option { return func(s *settings) { s.noBypass = true } }
+
+// AcceptTypes lets a mutating route accept a raw body of these (non-simple) content types in
+// addition to JSON, e.g. image uploads.
+func AcceptTypes(types ...string) Option {
+	return func(s *settings) { s.contentTypes = append(s.contentTypes, types...) }
+}
 
 // Limit adds a per-client-IP rate limit.
 func Limit(rule ratelimit.Rule) Option {
@@ -141,7 +148,7 @@ func Wrap(h HandlerFunc, opts ...Option) http.HandlerFunc {
 		}
 
 		if !s.skipCSRF {
-			if e := CheckCSRF(r, cfg.AppOrigin); e != nil {
+			if e := CheckCSRF(r, cfg.AppOrigin, s.contentTypes...); e != nil {
 				WriteError(w, r, e)
 				return
 			}

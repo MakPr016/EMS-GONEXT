@@ -32,6 +32,7 @@ winpty go run ./cmd/seed     # interactive (use plain `go run` outside Git Bash)
 
 # 4. App environment
 cp .env.example .env.local   # fill in the app password, CRON_SECRET and REVALIDATE_SECRET
+go run ./cmd/ops media init-bucket   # creates the image bucket (reads the MEDIA_* variables)
 
 # 5. Run
 npm run dev
@@ -46,6 +47,7 @@ go test ./...                                   # unit tests
 # Integration tests run against the dev stack:
 export GONEXT_IT_MONGO_URI="mongodb://root:rootdev@localhost:27027/?authSource=admin&directConnection=true"
 export GONEXT_IT_S3_ENDPOINT=http://localhost:9100 GONEXT_IT_S3_ACCESS_KEY=backupdev GONEXT_IT_S3_SECRET_KEY=backupdev-secret
+export GONEXT_IT_MEDIA_ACCESS_KEY=mediadev GONEXT_IT_MEDIA_SECRET_KEY=mediadev-secret   # bucket-scoping test
 go test -count=1 ./...
 
 npx next build                                  # must pass at the end of every phase

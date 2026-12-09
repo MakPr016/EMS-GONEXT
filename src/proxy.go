@@ -9,18 +9,26 @@ package proxy
 //
 // Per-event authorisation happens in the API (it needs event membership); this proxy only checks
 // that someone is signed in. The CSP nonce is added here in Phase 7.
+//
+// Public event pages (/events/<slug>): an unknown, draft or deleted slug gets a real 404 here.
+// With Cache Components the page's own notFound() runs after the static shell has been sent, so
+// it can only produce a 200 with a noindex tag (Next docs, loading.md "Status codes"). Public
+// pages are not affected by maintenance.
 
 import (
 	"html"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"nextjs.org/go/proxy"
 
 	"gonext/internal/auth"
 	"gonext/internal/config"
+	"gonext/internal/events"
 	"gonext/internal/httpx"
+	"gonext/internal/logx"
 	"gonext/internal/maintenance"
 )
 
@@ -29,10 +37,15 @@ var Config = proxy.Config{
 		{Source: "/manage/:path*"},
 		{Source: "/my/:path*"},
 		{Source: "/admin/:path*"},
+		{Source: "/events/:slug"},
 	},
 }
 
 func Proxy(w http.ResponseWriter, r *http.Request) {
+	if slug, ok := strings.CutPrefix(r.URL.Path, "/events/"); ok {
+		publicEvent(w, r, slug)
+		return
+	}
 	now := time.Now()
 	cfg, err := config.LoadCore()
 	if err != nil {
@@ -64,6 +77,36 @@ func signedIn(r *http.Request, now time.Time) bool {
 	}
 	_, err = auth.ParseAccess(a.JWTKeys, c.Value, now)
 	return err == nil
+}
+
+// publicEvent answers unknown slugs with a 404 and lets known ones through. Lookups are cached
+// per process (events.PublicSlugExists); a database error fails open so pages keep rendering.
+func publicEvent(w http.ResponseWriter, r *http.Request, slug string) {
+	svc, err := events.Shared()
+	if err != nil {
+		proxy.Next(w)
+		return
+	}
+	ok, err := svc.PublicSlugExists(r.Context(), slug)
+	if err != nil {
+		logx.L(r.Context()).Warn("proxy: event lookup failed", "err", err)
+		proxy.Next(w)
+		return
+	}
+	if ok {
+		proxy.Next(w)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Robots-Tag", "noindex")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Event not found · gonext</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fffbf5;color:#262626;font-family:system-ui,sans-serif">
+<main style="max-width:560px;padding:24px;text-align:center"><p style="font-family:ui-monospace,monospace;font-size:12px;text-transform:uppercase;color:#757575;margin:0 0 8px">404</p>
+<h1 style="font-size:40px;font-weight:500;letter-spacing:-1px;margin:0 0 16px">Event not found</h1>
+<p style="font-size:17px;line-height:1.5;margin:0 0 24px">This event doesn't exist, hasn't been published yet, or has been removed.</p>
+<a href="/" style="display:inline-block;background:#ff5e1f;color:#fffbf5;text-decoration:none;padding:12px 24px;border-radius:9999px;font-weight:500">Browse events</a></main></body></html>`))
 }
 
 func maintenancePage(w http.ResponseWriter, msg string) {

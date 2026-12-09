@@ -30,8 +30,12 @@ type Core struct {
 	MongoMaxPool     uint64
 	CronSecret       string
 	RevalidateSecret string
-	TrustedProxies   []netip.Prefix
-	AlertWebhookURL  string // optional
+	// RevalidateURL is where Go posts cache-revalidation requests (the TS route
+	// /api/ops/revalidate). Defaults to APP_URL; set REVALIDATE_URL to an internal address when
+	// the public URL is not reachable from the app host.
+	RevalidateURL   string
+	TrustedProxies  []netip.Prefix
+	AlertWebhookURL string // optional
 }
 
 // IsProduction reports whether APP_ENV is production.
@@ -98,6 +102,16 @@ func parseCore(get Getenv) (*Core, error) {
 			c.AppURL = u
 			c.AppOrigin = u.Scheme + "://" + u.Host
 		}
+	}
+	if raw := strings.TrimSpace(get("REVALIDATE_URL")); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			errs = append(errs, fmt.Errorf("REVALIDATE_URL must be an absolute http(s) URL"))
+		} else {
+			c.RevalidateURL = strings.TrimRight(raw, "/")
+		}
+	} else if c.AppURL != nil {
+		c.RevalidateURL = c.AppOrigin + "/api/ops/revalidate"
 	}
 
 	for _, k := range []string{"CRON_SECRET", "REVALIDATE_SECRET"} {

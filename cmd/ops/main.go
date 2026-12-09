@@ -6,6 +6,7 @@
 //	go run ./cmd/ops maintenance bypass-token --ttl 30m        # needs CRON_SECRET
 //	go run ./cmd/ops post-restore --target-db DB --backup-id ID # RESTORE_MONGODB_URI
 //	go run ./cmd/ops outbox requeue --kind KIND --ids id1,id2  # MIGRATE_MONGODB_URI
+//	go run ./cmd/ops media init-bucket                         # MEDIA_S3_* (dev/test)
 //
 // recover-orders is added in Phase 3 (it needs the Cashfree client).
 package main
@@ -25,8 +26,10 @@ import (
 
 	"gonext/internal/audit"
 	"gonext/internal/backup"
+	"gonext/internal/config"
 	"gonext/internal/db"
 	"gonext/internal/maintenance"
+	"gonext/internal/media"
 	"gonext/internal/migrate"
 	"gonext/internal/opsenv"
 )
@@ -44,13 +47,18 @@ func actor() string { return "ops:" + migrate.Holder() }
 
 func run(ctx context.Context, args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: ops maintenance on|off|status|bypass-token | post-restore | outbox requeue")
+		return errors.New("usage: ops maintenance on|off|status|bypass-token | post-restore | outbox requeue | media init-bucket")
 	}
 	switch args[0] {
 	case "maintenance":
 		return cmdMaintenance(ctx, args[1:])
 	case "post-restore":
 		return cmdPostRestore(ctx, args[1:])
+	case "media":
+		if len(args) < 2 || args[1] != "init-bucket" {
+			return errors.New("usage: ops media init-bucket")
+		}
+		return cmdMediaInitBucket(ctx)
 	case "outbox":
 		if len(args) < 2 || args[1] != "requeue" {
 			return errors.New("usage: ops outbox requeue --kind KIND --ids id1,id2")
@@ -256,5 +264,23 @@ func cmdOutboxRequeue(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Printf("requeued %d of %d rows\n", res.ModifiedCount, len(idList))
+	return nil
+}
+
+// cmdMediaInitBucket creates the media bucket (development and tests; production buckets are
+// provisioned with their own policy and lifecycle rules).
+func cmdMediaInitBucket(ctx context.Context) error {
+	cfg, err := config.LoadMedia()
+	if err != nil {
+		return err
+	}
+	st, err := media.NewS3Store(cfg)
+	if err != nil {
+		return err
+	}
+	if err := st.EnsureBucket(ctx); err != nil {
+		return err
+	}
+	fmt.Println("media bucket ready:", cfg.S3Bucket)
 	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -64,7 +65,20 @@ type Row struct {
 
 // Enqueue inserts a pending row. Pass the transaction's context to make it atomic with the
 // business change. A duplicate DedupeKey is not an error (the row already exists).
+//
+// Inside a transaction a duplicate-key error would abort the whole transaction, so an existing
+// DedupeKey is looked up first; two transactions racing on the same key conflict on the insert
+// and the retried one then finds the row.
 func Enqueue(ctx context.Context, d *mongo.Database, m Msg) (bson.ObjectID, error) {
+	if m.DedupeKey != "" {
+		n, err := d.Collection(db.CollOutbox).CountDocuments(ctx, bson.M{"dedupeKey": m.DedupeKey}, options.Count().SetLimit(1))
+		if err != nil {
+			return bson.ObjectID{}, err
+		}
+		if n > 0 {
+			return bson.ObjectID{}, nil
+		}
+	}
 	now := time.Now().UTC()
 	doc := bson.M{
 		"kind": m.Kind, "to": m.To, "payload": m.Payload, "status": StatusPending,
@@ -155,6 +169,8 @@ func (s *Sender) render(r *Row) (mail.Message, error) {
 		path, _ := r.Payload["path"].(string)
 		data["Link"] = s.AppURL + path + "?token=" + url.QueryEscape(string(tok))
 		delete(data, "tokenEnc")
+	} else if path, ok := r.Payload["path"].(string); ok && strings.HasPrefix(path, "/") {
+		data["Link"] = s.AppURL + path
 	}
 	return mail.Render(r.Kind, r.To, data)
 }

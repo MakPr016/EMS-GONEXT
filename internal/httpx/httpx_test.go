@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
@@ -89,5 +90,31 @@ func TestCSRF(t *testing.T) {
 	}
 	if mk("DELETE", origin, "", "") != nil {
 		t.Error("same-origin DELETE without body must pass")
+	}
+}
+
+func TestCSRFExtraTypes(t *testing.T) {
+	mk := func(ct string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "https://app.example/api/x", nil)
+		r.Header.Set("Origin", "https://app.example")
+		r.Header.Set("Content-Type", ct)
+		return r
+	}
+	if e := CheckCSRF(mk("image/jpeg"), "https://app.example"); e == nil {
+		t.Fatal("image/jpeg accepted without opting in")
+	}
+	if e := CheckCSRF(mk("image/jpeg"), "https://app.example", "image/jpeg"); e != nil {
+		t.Fatalf("image/jpeg rejected when allowed: %v", e)
+	}
+	// Simple (preflight-free) types can never be opted in.
+	for _, ct := range []string{"text/plain", "multipart/form-data; boundary=x", "application/x-www-form-urlencoded"} {
+		if e := CheckCSRF(mk(ct), "https://app.example", "text/plain", "multipart/form-data", "application/x-www-form-urlencoded"); e == nil {
+			t.Errorf("%s accepted", ct)
+		}
+	}
+	r := mk("image/png")
+	r.Header.Set("Origin", "https://evil.example")
+	if e := CheckCSRF(r, "https://app.example", "image/png"); e == nil {
+		t.Fatal("cross-origin upload accepted")
 	}
 }

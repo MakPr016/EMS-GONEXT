@@ -32,7 +32,7 @@ type Summary struct {
 
 // Job is one periodic task. Run must stop when ctx is done and report what remains.
 // Order fixes the run order: reconcile 10, expire 20, assign_invoice_numbers 30, jobs 40,
-// outbox 50, stats 60, housekeeping 80+.
+// outbox 50, stats 60, media 70, housekeeping 80+.
 type Job struct {
 	Name  string
 	Order int

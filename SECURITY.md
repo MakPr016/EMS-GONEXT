@@ -1,6 +1,6 @@
 # Security
 
-This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 1 (auth)**.
+This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 2 (events)**.
 
 ## Threat model (summary)
 
@@ -62,6 +62,33 @@ This file is written phase by phase. It is final at Phase 7 (hardening). Status:
   - The layouts redirect expired sessions and unenrolled super-admins, sending a blocking 307.
   - Next renders the page alongside its layout, so a page's **static** markup can still appear in a redirect response. Protected data is only ever loaded through the API, which authorises every request. **Rule: pages never embed protected data at build time.**
 
+## Events and media (Phase 2)
+
+- **Per-event roles.** `event_members` is read on every management request, so removing someone takes effect immediately.
+  - **Non-members get 404** for everything about an event: existence never leaks.
+  - **Members lacking a capability get `403 insufficient_role`**, naming the field (for example a coordinator changing the price).
+  - **Deleted events:** admins keep read-only access; coordinators lose it; only super-admins restore.
+- **Last event admin:** demotions and removals write `counters{_id:"guard:event-admins:<eventId>"}` in the same transaction, the same pattern as the super-admin guard. Tested with two admins demoting each other concurrently.
+- **Change log:** every event or team change runs in one transaction that bumps `version`, appends an `event_revisions` row (full snapshot plus diff) and an audit row. If the log write fails, the change fails.
+  - `event_revisions` is append-only at the database level (the app role has `find` and `insert` only; tested).
+  - Revisions hold user IDs, never names or emails; names are joined at read time for the team.
+  - Edits carry the version being edited; a stale version gets `409 version_conflict`.
+- **Input:** single-line text is NFC-normalised with control characters stripped; Markdown is capped at 50 KB.
+  - Links (`venue.mapUrl`, `onlineUrl`) must be `https://` with a host, no credentials, at most 2 KB.
+  - The online link is never in public responses; Phase 4 shows it to ticket holders.
+- **Markdown rendering:** `react-markdown` with raw HTML disabled, then `rehype-sanitize` (GitHub schema). Links open with `rel="noopener noreferrer nofollow ugc"`. The smoke test confirms a `<script>` in a description is not rendered.
+- **Cover uploads** (`POST /api/manage/events/<id>/cover`, raw body):
+  - **Who:** coordinators and admins of that event, 30 uploads/hour per user and per IP.
+  - **CSRF:** the body is `image/jpeg|png|webp`. These are not "simple" content types, so a cross-site form can't send them without a preflight, and the Origin check still applies. `httpx.AcceptTypes` refuses the simple types (tested).
+  - **Validation:** at most 10 MB; the type is sniffed from the bytes (declared type and filename are ignored); at most 30 MP and 12,000 px per side, checked from the header before decoding (a decompression bomb is rejected without allocating); at least 800 × 450. At most two decodes run at once per process.
+  - **Re-encoding:** EXIF orientation is applied, then every variant is re-encoded as a baseline JPEG. Nothing of the original file survives except pixels: EXIF (including GPS), ICC profiles, comments and appended data are dropped (tested).
+  - **Storage:** a separate bucket with its own credentials, scoped to that bucket only. In dev the media identity gets 403 on the backup bucket (tested). Keys are random, 26 characters, and immutable.
+  - **Serving:** `GET /api/media/<key>` only serves keys matching `covers/<id>/(lg|md|og).jpg`, as `image/jpeg` with `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, and a one-year immutable cache.
+  - **Not private:** images of drafts and deleted events stay reachable by anyone who has the URL (the keys are unguessable).
+  - **Orphans:** a row is written as `pending` before storing; the transaction that links it marks it `attached`; cron deletes the objects of uploads still pending after an hour.
+- **Public cache:** event pages are cached for 60 s and revalidated with immediate expiry after every change, so a cancelled or deleted event is never served as live.
+- **Phase 7 CSP note:** the cover preview uses `blob:` URLs, so `img-src` on management pages needs `blob:`.
+
 ## Database users
 
 | User | Role | Used by |
@@ -91,6 +118,10 @@ See `docs/backups.md`.
   - **Requirement:** production runs behind a reverse proxy or CDN that **overwrites** `X-Forwarded-For` with the real peer (for example nginx `proxy_set_header X-Forwarded-For $remote_addr;`).
   - **Code:** `internal/httpx.ClientIP` trusts loopback plus `TRUSTED_PROXY_CIDRS` and takes the right-most address that isn't trusted.
   - **Mitigation:** account-keyed limits (Phase 1) don't depend on the client IP.
+- **Role updates need only database-scoped rights (Phase 2 finding).** `updateRole` requires `revokeRole` on *every* database of the cluster, which the migrator deliberately lacks; Phase 1 tests ran as root and never hit this. `RoleUpsert` now grants missing actions with `grantPrivilegesToRole`, then removes extra ones with `revokePrivilegesFromRole`. Both need rights on the app database only. A test runs it as a restricted migrator.
+- **404 status for request-time lookups (Phase 2 finding).** With Cache Components the static shell is sent before a request-time `notFound()` runs, so such pages return 200 with `<meta name="robots" content="noindex">` (documented Next behaviour).
+  - **Public event pages** get a real 404 from `src/proxy.go`, which checks the slug (cached per process: 10 s for hits, 5 s for misses). Right after a deletion, the page can return 200 with the not-found content for up to 10 s, never the event itself (tested).
+  - **Management pages** keep the 200 + `noindex` not-found page. The API behind them returns 404.
 - **CSP:** decided in Phase 7. A nonce from `proxy.go` on dynamic pages, `'unsafe-inline'` plus SRI on public cached pages, and a recorded fallback if nonces fail.
 
 ## Known limits (running list)

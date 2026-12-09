@@ -7,6 +7,8 @@
 | **Primary:** Atlas continuous cloud backup with point-in-time restore | Atlas deployments | ≤ 1 min | ≤ 2 h |
 | **Secondary:** `cmd/backup`, an encrypted logical backup stored off-site | every deployment, including self-hosted | 6 h (scheduled), plus one before every migration | depends on size; the weekly drill records the actual RTO |
 
+**Images are not in these backups.** Event cover images live in the media bucket (`MEDIA_S3_*`), not in MongoDB. Protect that bucket with the storage provider's own tools: object versioning plus cross-region replication or a scheduled bucket copy. Objects are immutable and never deleted by the app (except unattached uploads after an hour), so versioning costs little. After a database restore, `media` rows point at keys that must still exist in the bucket.
+
 **Deployment requirement:** the app runs on its **own** replica set or Atlas cluster, shared with nothing else. Backups dump the whole deployment, and the restore copies the app database out of it.
 
 ## How `cmd/backup create` works

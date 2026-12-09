@@ -7,7 +7,7 @@ import (
 	texttpl "text/template"
 )
 
-// Template is a subject plus plain-text body; the HTML body is the text wrapped in a minimal,
+// Template is a subject (a text template) plus plain-text body; the HTML body is the text wrapped in a minimal,
 // escaped layout (with the action link rendered as a button).
 type Template struct {
 	Subject string
@@ -61,6 +61,28 @@ Someone tried to create a new account with this email address, but you already h
 If it wasn't you, no action is needed.`,
 		Action: "Reset password",
 	},
+	"event_changed": {
+		Subject: "Updated: {{.Title}}",
+		Text: `Hi {{.Name}},
+
+The organiser has changed the details of {{.Title}}. It now starts {{.When}}{{if .Where}} at {{.Where}}{{end}}.
+
+{{.Link}}
+
+Your ticket is still valid; there's nothing you need to do.`,
+		Action: "View event",
+	},
+	"event_cancelled": {
+		Subject: "Cancelled: {{.Title}}",
+		Text: `Hi {{.Name}},
+
+{{.Title}}, scheduled for {{.When}}, has been cancelled by the organiser.{{if .Reason}} Their note: {{.Reason}}{{end}}
+
+Your tickets for it are no longer valid. If you paid, your order has been flagged for a refund, which the organiser processes; you'll hear from them if they need anything.
+
+{{.Link}}`,
+		Action: "View event",
+	},
 }
 
 var layout = htmltpl.Must(htmltpl.New("layout").Parse(`<!doctype html><html><body style="margin:0;background:#fffbf5;font-family:Inter,Arial,sans-serif;color:#262626">
@@ -81,6 +103,14 @@ func Render(kind, to string, data map[string]any) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
+	st, err := texttpl.New(kind + "_subject").Option("missingkey=error").Parse(t.Subject)
+	if err != nil {
+		return Message{}, err
+	}
+	var subject bytes.Buffer
+	if err := st.Execute(&subject, data); err != nil {
+		return Message{}, err
+	}
 	var text bytes.Buffer
 	if err := tt.Execute(&text, data); err != nil {
 		return Message{}, err
@@ -99,5 +129,21 @@ func Render(kind, to string, data map[string]any) (Message, error) {
 	if err := layout.Execute(&html, map[string]any{"Paragraphs": paras, "Link": link, "Action": t.Action}); err != nil {
 		return Message{}, err
 	}
-	return Message{To: to, Subject: t.Subject, Text: text.String(), HTML: html.String()}, nil
+	return Message{To: to, Subject: oneLine(subject.String()), Text: text.String(), HTML: html.String()}, nil
+}
+
+// oneLine keeps a subject on one line (header injection is also blocked by the providers, but a
+// title can legitimately contain odd whitespace).
+func oneLine(s string) string {
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r == '\r' || r == '\n' || r == '\t' {
+			r = ' '
+		}
+		out = append(out, r)
+	}
+	if len(out) > 150 {
+		out = append(out[:147], '…')
+	}
+	return string(out)
 }

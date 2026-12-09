@@ -26,6 +26,7 @@ const (
 	CollOutbox         = "outbox"
 	CollJobs           = "jobs"
 	CollStatsCache     = "stats_cache"
+	CollMedia          = "media"
 )
 
 // SystemMaintenanceID is the _id of the maintenance flag document in `system`.

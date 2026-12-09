@@ -8,8 +8,8 @@ export const instant = false;
 export default async function ManageLayout({ children }: LayoutProps<"/manage">) {
   const user = await requireUser("/manage");
   const nav = [
-    { href: "/manage", label: "Dashboard" },
-    { href: "/manage/events", label: "Events", soon: true },
+    { href: "/manage", label: "Events" },
+    { href: "/manage?tab=deleted", label: "Deleted events" },
     ...(user.isSuperAdmin ? [{ href: "/admin/users", label: "Users", soon: true }] : []),
   ];
   return (

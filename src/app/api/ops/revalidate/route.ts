@@ -5,7 +5,10 @@ import { revalidateTag } from "next/cache";
 // restore. Go route handlers cannot call revalidateTag themselves, so this is the one TS route.
 //
 // Auth: `x-revalidate-secret: $REVALIDATE_SECRET` (constant-time compare after a length check).
-// Body (≤ 1 KB): {"tags": ["events", "event:<slug>"]}. Only tags matching TAG_PATTERN are accepted.
+// Body (≤ 1 KB): {"tags": ["events", "event:<slug>"], "expire"?: 0}. Only tags matching
+// TAG_PATTERN are accepted. Default profile "max" (stale-while-revalidate: the next visitor still
+// gets the old copy while it refreshes); "expire": 0 makes the next request wait for fresh data,
+// which the event service uses so a cancelled or deleted event is never shown as live.
 
 const MAX_BODY = 1024;
 const TAG_PATTERN = /^(events|event:[a-z0-9-]{1,100})$/;
@@ -35,8 +38,9 @@ export async function POST(request: Request) {
   }
 
   let tags: unknown;
+  let expire: unknown;
   try {
-    tags = (JSON.parse(raw) as { tags?: unknown }).tags;
+    ({ tags, expire } = JSON.parse(raw) as { tags?: unknown; expire?: unknown });
   } catch {
     return Response.json({ error: { code: "bad_request" } }, { status: 400 });
   }
@@ -49,6 +53,10 @@ export async function POST(request: Request) {
     return Response.json({ error: { code: "invalid_tags" } }, { status: 400 });
   }
 
-  for (const tag of tags) revalidateTag(tag, "max");
-  return Response.json({ revalidated: tags });
+  if (expire !== undefined && expire !== 0) {
+    return Response.json({ error: { code: "invalid_expire" } }, { status: 400 });
+  }
+  const profile = expire === 0 ? { expire: 0 } : "max";
+  for (const tag of tags) revalidateTag(tag, profile);
+  return Response.json({ revalidated: tags, immediate: expire === 0 });
 }

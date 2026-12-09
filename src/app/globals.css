@@ -191,3 +191,58 @@
     color: var(--cream);
   }
 }
+@layer components {
+  /* Rendered event descriptions (src/components/markdown.tsx). */
+  .markdown {
+    @apply text-base leading-relaxed text-foreground;
+    overflow-wrap: anywhere;
+  }
+  .markdown > * + * {
+    margin-top: 1rem;
+  }
+  .markdown h1,
+  .markdown h2 {
+    @apply mt-8 text-2xl leading-tight;
+  }
+  .markdown h3,
+  .markdown h4 {
+    @apply mt-6 text-lg;
+  }
+  .markdown a {
+    @apply text-kumo-brand underline underline-offset-4 hover:text-kumo-brand-hover;
+  }
+  .markdown ul {
+    @apply list-disc pl-6;
+  }
+  .markdown ol {
+    @apply list-decimal pl-6;
+  }
+  .markdown li + li {
+    margin-top: 0.25rem;
+  }
+  .markdown blockquote {
+    @apply border-l-2 border-kumo-brand pl-4 text-muted-foreground;
+  }
+  .markdown code {
+    @apply rounded bg-muted px-1 py-0.5 text-sm;
+  }
+  .markdown pre {
+    @apply overflow-x-auto rounded-md bg-muted p-4 text-sm;
+  }
+  .markdown pre code {
+    @apply bg-transparent p-0;
+  }
+  .markdown hr {
+    @apply border-border;
+  }
+  .markdown img {
+    @apply max-w-full rounded-md;
+  }
+  .markdown table {
+    @apply w-full border-collapse text-sm;
+  }
+  .markdown th,
+  .markdown td {
+    @apply border border-border px-3 py-2 text-left;
+  }
+}

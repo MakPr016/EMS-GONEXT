@@ -486,20 +486,91 @@ func RoleUpsert(ctx context.Context, m *Ctx, role RoleSpec) error {
 		m.planf("%s role %s (%d privileges)", verb, role.Name, len(want))
 		return nil
 	}
-	cmd := "createRole"
-	if exists {
-		cmd = "updateRole"
+	if !exists {
+		err = m.DB.RunCommand(ctx, bson.D{
+			{Key: "createRole", Value: role.Name},
+			{Key: "privileges", Value: want},
+			{Key: "roles", Value: bson.A{}},
+		}).Err()
+		if err != nil {
+			return fmt.Errorf("createRole %s: %w", role.Name, err)
+		}
+		m.logf("createRole %s", role.Name)
+		return nil
 	}
-	err = m.DB.RunCommand(ctx, bson.D{
-		{Key: cmd, Value: role.Name},
-		{Key: "privileges", Value: want},
-		{Key: "roles", Value: bson.A{}},
-	}).Err()
-	if err != nil {
-		return fmt.Errorf("%s %s: %w", cmd, role.Name, err)
+	// An existing role is changed by granting the missing actions, then revoking the extra ones
+	// (expand before contract). updateRole is not used: it needs revokeRole on every database of
+	// the cluster, while these two commands only need grantRole/revokeRole on this database,
+	// which is all the migrator user holds.
+	grant, revoke := privilegeDelta(m.DB.Name(), have, want)
+	if len(grant) > 0 {
+		if err := m.DB.RunCommand(ctx, bson.D{{Key: "grantPrivilegesToRole", Value: role.Name}, {Key: "privileges", Value: grant}}).Err(); err != nil {
+			return fmt.Errorf("grantPrivilegesToRole %s: %w", role.Name, err)
+		}
 	}
-	m.logf("%s %s", cmd, role.Name)
+	if len(revoke) > 0 {
+		if err := m.DB.RunCommand(ctx, bson.D{{Key: "revokePrivilegesFromRole", Value: role.Name}, {Key: "privileges", Value: revoke}}).Err(); err != nil {
+			return fmt.Errorf("revokePrivilegesFromRole %s: %w", role.Name, err)
+		}
+	}
+	m.logf("updated role %s (+%d/-%d privilege entries)", role.Name, len(grant), len(revoke))
 	return nil
+}
+
+// privilegeDelta returns the privileges to grant (actions in want but not have) and to revoke
+// (actions in have but not want), per collection resource.
+func privilegeDelta(dbName string, have, want bson.A) (grant, revoke bson.A) {
+	index := func(privs bson.A) map[string]map[string]bool {
+		out := map[string]map[string]bool{}
+		for _, p := range privs {
+			n, _ := normalize(p).(map[string]any)
+			res, _ := n["resource"].(map[string]any)
+			coll := fmt.Sprint(res["collection"])
+			if fmt.Sprint(res["db"]) != dbName {
+				continue
+			}
+			if out[coll] == nil {
+				out[coll] = map[string]bool{}
+			}
+			if a, ok := n["actions"].([]any); ok {
+				for _, x := range a {
+					out[coll][fmt.Sprint(x)] = true
+				}
+			}
+		}
+		return out
+	}
+	h, w := index(have), index(want)
+	diff := func(a, b map[string]map[string]bool) bson.A {
+		colls := make([]string, 0, len(a))
+		for c := range a {
+			colls = append(colls, c)
+		}
+		sort.Strings(colls)
+		out := bson.A{}
+		for _, c := range colls {
+			var acts []string
+			for act := range a[c] {
+				if !b[c][act] {
+					acts = append(acts, act)
+				}
+			}
+			if len(acts) == 0 {
+				continue
+			}
+			sort.Strings(acts)
+			arr := bson.A{}
+			for _, x := range acts {
+				arr = append(arr, x)
+			}
+			out = append(out, bson.D{
+				{Key: "resource", Value: bson.D{{Key: "db", Value: dbName}, {Key: "collection", Value: c}}},
+				{Key: "actions", Value: arr},
+			})
+		}
+		return out
+	}
+	return diff(w, h), diff(h, w)
 }
 
 // VerifyRole checks the role's privileges equal the spec.

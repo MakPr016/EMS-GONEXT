@@ -265,10 +265,17 @@ func TestIT_AppRolePermissions(t *testing.T) {
 	mustDeny("update audit_logs", err)
 	_, err = app.Collection("audit_logs").DeleteOne(c, bson.M{"_id": "a1"})
 	mustDeny("delete audit_logs", err)
-	_, err = app.Collection("event_revisions").InsertOne(c, bson.M{"x": 1})
+	rev := bson.M{"_id": "r1", "eventId": bson.NewObjectID(), "version": 1, "action": "create", "at": time.Now(),
+		"snapshot": bson.M{}, "schemaV": 1}
+	_, err = app.Collection("event_revisions").InsertOne(c, rev)
 	mustAllow("insert event_revisions", err)
-	_, err = app.Collection("event_revisions").UpdateOne(c, bson.M{"x": 1}, bson.M{"$set": bson.M{"x": 2}})
+	_, err = app.Collection("event_revisions").UpdateOne(c, bson.M{"_id": "r1"}, bson.M{"$set": bson.M{"action": "x"}})
 	mustDeny("update event_revisions", err)
+	_, err = app.Collection("event_revisions").DeleteOne(c, bson.M{"_id": "r1"})
+	mustDeny("delete event_revisions", err)
+	_, err = app.Collection("media").InsertOne(c, bson.M{"_id": "m1", "kind": "event_cover", "status": "pending",
+		"eventId": bson.NewObjectID(), "uploadedBy": bson.NewObjectID(), "keys": bson.A{}, "createdAt": time.Now()})
+	mustAllow("insert media", err)
 
 	_, err = app.Collection("app_instances").InsertOne(c, bson.M{"_id": "h:1", "version": "1.0.0", "requiredSchema": 2, "startedAt": time.Now(), "heartbeatAt": time.Now()})
 	mustAllow("write app_instances", err)
@@ -279,5 +286,50 @@ func TestIT_AppRolePermissions(t *testing.T) {
 	_, err = app.Collection("users").InsertOne(c, bson.M{"email": "x@example.com"})
 	if err == nil {
 		t.Error("validator must reject an incomplete user")
+	}
+}
+
+// TestIT_RoleUpsertAsRestrictedMigrator runs RoleUpsert the way production does: as a user that
+// holds only readWrite + dbAdmin + userAdmin on the app database (no cluster-wide privileges),
+// creating a role and then both widening and narrowing it.
+func TestIT_RoleUpsertAsRestrictedMigrator(t *testing.T) {
+	d, done := itDB(t)
+	defer done()
+	c := ctx(t)
+	pwd := secure.RandomToken(24)
+	if err := d.RunCommand(c, bson.D{{Key: "createUser", Value: "itmigrator"}, {Key: "pwd", Value: pwd},
+		{Key: "roles", Value: bson.A{
+			bson.M{"role": "readWrite", "db": d.Name()}, bson.M{"role": "dbAdmin", "db": d.Name()}, bson.M{"role": "userAdmin", "db": d.Name()},
+		}}}).Err(); err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(os.Getenv("GONEXT_IT_MONGO_URI"))
+	u.User = url.UserPassword("itmigrator", pwd)
+	q := u.Query()
+	q.Set("authSource", d.Name())
+	u.RawQuery = q.Encode()
+	mc, err := db.Connect(u.String(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mc.Disconnect(c)
+	md := mc.Database(d.Name())
+	m := &Ctx{DB: md}
+
+	v1 := RoleSpec{Name: "itRole", Privileges: []Privilege{
+		{Collection: "a", Actions: []string{"find", "insert"}},
+		{Collection: "b", Actions: []string{"find", "update"}},
+	}}
+	v2 := RoleSpec{Name: "itRole", Privileges: []Privilege{
+		{Collection: "a", Actions: []string{"find"}},                     // narrowed
+		{Collection: "c", Actions: []string{"find", "insert", "update"}}, // added
+	}}
+	for i, spec := range []RoleSpec{v1, v2, v2} {
+		if err := RoleUpsert(c, m, spec); err != nil {
+			t.Fatalf("upsert %d: %v", i, err)
+		}
+		if err := VerifyRole(c, md, spec); err != nil {
+			t.Fatalf("verify %d: %v", i, err)
+		}
 	}
 }
