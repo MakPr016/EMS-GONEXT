@@ -1,0 +1,87 @@
+# Runbook: restore from a `cmd/backup` backup and cut over
+
+**When to use:** data loss or corruption that a forward fix can't repair. **Owner:** on-call operator, with a second person reviewing each step.
+
+**You need:**
+- `RESTORE_MONGODB_URI` (restorer user), `BACKUP_S3_*` and `BACKUP_AGE_IDENTITY_FILE` (fetched from the secrets manager for this session only);
+- `MIGRATE_MONGODB_URI` and `CRON_SECRET`;
+- Docker, or a `RESTORE_SCRATCH_URI`.
+
+Note every command and its output in the incident document.
+
+## Steps
+
+1. **Turn maintenance on in the source database.**
+   ```bash
+   go run ./cmd/ops maintenance on --message "Restoring service"
+   ```
+   Writes, including Cashfree webhooks, now get `503`. Cashfree retries webhooks. Reads keep working.
+
+2. **Take a final forensic backup of the current database, even if it is damaged.**
+   ```bash
+   go run ./cmd/backup create --reason "pre-restore forensic"
+   ```
+
+3. **Restore into a new target.** Maintenance is switched on in the target automatically.
+   ```bash
+   go run ./cmd/backup list
+   go run ./cmd/restore <backupId> --target-db gonext_restore_<yyyymmddhhmm>
+   ```
+   The tool checks integrity before decrypting, replays through a scratch mongod, re-applies the `gonextApp` role and runs `migrate verify` plus `doctor --restored`. **Stop if doctor fails** and escalate.
+
+4. **Reset security state and de-duplicate the outbox.**
+   ```bash
+   go run ./cmd/ops post-restore --target-db gonext_restore_<…> --backup-id <backupId>
+   ```
+   This revokes every session, bumps every user's `tokenVersion`, deletes `email_tokens`, and clears `rate_limits` and `locks`. Pending outbox rows created at or before the backup time are marked `skipped_restore`, because they may already have been sent from the old database. Review the per-kind summary. Re-queue rows that you are sure were never sent:
+   ```bash
+   MIGRATE_MONGODB_URI=<target> go run ./cmd/ops outbox requeue --kind <kind> --ids <id1,id2>
+   ```
+
+5. **Verify again.**
+   ```bash
+   MIGRATE_MONGODB_URI=<migrator on target> go run ./cmd/migrate verify
+   DOCTOR_MONGODB_URI=<doctor on target> go run ./cmd/doctor --restored --db gonext_restore_<…>
+   ```
+   Create the app user in the target if it doesn't exist:
+   ```bash
+   echo "$PW" | go run ./cmd/migrate app-user --password-stdin
+   ```
+
+6. **Switch the app to the target.** Update `MONGODB_DB`, and `MONGODB_URI` if the cluster changed. **Recommended:** add a new first key to `JWT_ACCESS_SECRETS` in the same deploy (available from Phase 1).
+
+7. **Rolling restart** of every app instance. Each instance must report ready with `maintenance: true`:
+   ```bash
+   curl -s https://<host>/api/health/ready
+   ```
+
+8. **Recover orders created after the backup point.** This command ships in Phase 3; its Cashfree list endpoint is confirmed then.
+   ```bash
+   go run ./cmd/ops recover-orders --since <manifest.createdAt − 10 min>
+   ```
+   It is idempotent, so the overlap is safe.
+
+9. **Smoke test with a bypass token.**
+   ```bash
+   go run ./cmd/ops maintenance bypass-token --ttl 30m   # prints the token on stdout
+   ```
+   In a browser, open `https://<host>/api/ops/bypass?token=<token>` once to set the cookie. Then log in, open an event page, and place a sandbox order. The Cashfree webhook never honours a bypass.
+
+10. **Turn maintenance off.**
+    ```bash
+    MIGRATE_MONGODB_URI=<target> go run ./cmd/ops maintenance off
+    ```
+
+11. **Run cron once,** reconcile first and then the full run:
+    ```bash
+    curl -X POST -H "Authorization: Bearer $CRON_SECRET" "https://<host>/api/ops/cron?jobs=reconcile"
+    curl -X POST -H "Authorization: Bearer $CRON_SECRET" "https://<host>/api/ops/cron"
+    ```
+
+> **Order note:** the plan's change request listed "run cron once" before the smoke test. It runs last here because cron refuses to do any work while maintenance is on (plan R4 §1.4).
+
+## After the incident
+
+- Keep the old database **read-only** until the incident review is closed. Then drop it.
+- Record the actual RTO and the data-loss window in the incident document.
+- Remove the age identity from the restore host.

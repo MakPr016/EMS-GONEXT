@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "backup",
+      "credentials": [{ "accessKey": "backupdev", "secretKey": "backupdev-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

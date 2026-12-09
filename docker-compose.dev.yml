@@ -1,0 +1,65 @@
+# Development infrastructure: MongoDB single-node replica set (auth on) + SeaweedFS (S3 stand-in).
+#   docker compose -f docker-compose.dev.yml up -d
+# Host ports: Mongo 27027, S3 API 9100.
+# Credentials here are DEV-ONLY.
+name: gonext-dev
+
+services:
+  mongo:
+    image: mongo:8.0
+    container_name: gonext-mongo
+    ports:
+      - "27027:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: rootdev
+    # The keyfile is required for auth + replica set; generated on first boot inside the volume.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        if [ ! -f /data/keyfile/key ]; then
+          mkdir -p /data/keyfile
+          head -c 756 /dev/urandom | base64 -w0 > /data/keyfile/key
+          chmod 400 /data/keyfile/key
+          chown 999:999 /data/keyfile/key
+        fi
+        exec docker-entrypoint.sh mongod --replSet rs0 --keyFile /data/keyfile/key --bind_ip_all
+    volumes:
+      - mongo-data:/data/db
+      - mongo-key:/data/keyfile
+      - ./dev/mongo-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Initiates the replica set on first run; healthy once this node is PRIMARY.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - -u
+        - root
+        - -p
+        - rootdev
+        - --authenticationDatabase
+        - admin
+        - --eval
+        - "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'localhost:27017'}]}).ok }; db.hello().isWritablePrimary ? 0 : 1"
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+
+  s3:
+    # S3-compatible stand-in for backups (MinIO images are no longer publicly pullable).
+    image: chrislusf/seaweedfs:latest
+    container_name: gonext-s3
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=256
+    ports:
+      - "9100:8333"
+    volumes:
+      - s3-data:/data
+      - ./dev/s3/s3.json:/etc/seaweedfs/s3.json:ro
+
+volumes:
+  mongo-data:
+  mongo-key:
+  s3-data:
