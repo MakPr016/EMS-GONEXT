@@ -8,6 +8,7 @@ import (
 	"gonext/internal/appinstance"
 	"gonext/internal/config"
 	"gonext/internal/cron"
+	_ "gonext/internal/cronjobs" // registers every job
 	"gonext/internal/db"
 	"gonext/internal/httpx"
 	"gonext/internal/maintenance"

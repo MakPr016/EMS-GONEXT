@@ -17,8 +17,12 @@ func init() {
 		Up: func(ctx context.Context, m *Ctx) error {
 			return EnsureCollection(ctx, m, m0002Users)
 		},
+		// Validators evolve in later migrations (m0003 extends this one), so only the latest
+		// migration that sets a collection's validator verifies it. Here: existence and index.
 		Verify: func(ctx context.Context, m *Ctx) error {
-			return VerifyCollection(ctx, m.DB, m0002Users)
+			spec := m0002Users
+			spec.Validator = nil
+			return VerifyCollection(ctx, m.DB, spec)
 		},
 	})
 }

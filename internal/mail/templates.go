@@ -1,0 +1,103 @@
+package mail
+
+import (
+	"bytes"
+	"fmt"
+	htmltpl "html/template"
+	texttpl "text/template"
+)
+
+// Template is a subject plus plain-text body; the HTML body is the text wrapped in a minimal,
+// escaped layout (with the action link rendered as a button).
+type Template struct {
+	Subject string
+	Text    string
+	Action  string // button label; the link is Data["Link"]
+}
+
+// Templates by outbox kind. Later phases add order/event kinds.
+var Templates = map[string]Template{
+	"verify_email": {
+		Subject: "Confirm your email",
+		Text: `Hi {{.Name}},
+
+Confirm your email address to finish setting up your account:
+
+{{.Link}}
+
+This link expires in 24 hours. If you didn't create an account, you can ignore this email.`,
+		Action: "Confirm email",
+	},
+	"password_reset": {
+		Subject: "Reset your password",
+		Text: `Hi {{.Name}},
+
+Someone (hopefully you) asked to reset your password. Use this link within 30 minutes:
+
+{{.Link}}
+
+If you didn't ask for this, ignore this email; your password stays the same.`,
+		Action: "Reset password",
+	},
+	"account_claim": {
+		Subject: "Set up your account",
+		Text: `Hi {{.Name}},
+
+An account was created for you (for example when an organiser issued you a ticket). Set a password to start using it:
+
+{{.Link}}
+
+This link expires in 24 hours.`,
+		Action: "Set password",
+	},
+	"register_attempt": {
+		Subject: "Someone tried to sign up with your email",
+		Text: `Hi {{.Name}},
+
+Someone tried to create a new account with this email address, but you already have one. If it was you, sign in instead, or reset your password here:
+
+{{.Link}}
+
+If it wasn't you, no action is needed.`,
+		Action: "Reset password",
+	},
+}
+
+var layout = htmltpl.Must(htmltpl.New("layout").Parse(`<!doctype html><html><body style="margin:0;background:#fffbf5;font-family:Inter,Arial,sans-serif;color:#262626">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #f0f0f0;border-radius:8px">
+<tr><td style="padding:32px">
+{{range .Paragraphs}}<p style="font-size:16px;line-height:1.5;margin:0 0 16px">{{.}}</p>{{end}}
+{{if .Link}}<p style="margin:24px 0"><a href="{{.Link}}" style="display:inline-block;background:#ff5e1f;color:#fffbf5;text-decoration:none;padding:12px 24px;border-radius:9999px;font-weight:500">{{.Action}}</a></p>{{end}}
+</td></tr></table></td></tr></table></body></html>`))
+
+// Render builds the message for kind with data (Name, Link, …).
+func Render(kind, to string, data map[string]any) (Message, error) {
+	t, ok := Templates[kind]
+	if !ok {
+		return Message{}, fmt.Errorf("mail: no template for kind %q", kind)
+	}
+	tt, err := texttpl.New(kind).Option("missingkey=error").Parse(t.Text)
+	if err != nil {
+		return Message{}, err
+	}
+	var text bytes.Buffer
+	if err := tt.Execute(&text, data); err != nil {
+		return Message{}, err
+	}
+	// HTML: paragraphs of the text without the bare link line, escaped by html/template.
+	var paras []string
+	link, _ := data["Link"].(string)
+	for _, p := range bytes.Split(text.Bytes(), []byte("\n\n")) {
+		s := string(bytes.TrimSpace(p))
+		if s == "" || s == link {
+			continue
+		}
+		paras = append(paras, s)
+	}
+	var html bytes.Buffer
+	if err := layout.Execute(&html, map[string]any{"Paragraphs": paras, "Link": link, "Action": t.Action}); err != nil {
+		return Message{}, err
+	}
+	return Message{To: to, Subject: t.Subject, Text: text.String(), HTML: html.String()}, nil
+}

@@ -1,6 +1,6 @@
 # Security
 
-This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 0 (foundation)**.
+This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 1 (auth)**.
 
 ## Threat model (summary)
 
@@ -27,6 +27,40 @@ This file is written phase by phase. It is final at Phase 7 (hardening). Status:
 - **Hidden endpoints:** the cron and revalidate routes return 404 without the correct secret.
 - **Maintenance bypass tokens:** HMAC-SHA256 (keyed with `CRON_SECRET`) over the expiry and a random ID, with a TTL of at most 4 h. Minting is audited. The Cashfree webhook will never accept one.
 - **Passwords:** 8–72 bytes (longer ones are rejected rather than silently truncated by bcrypt), checked against a common-password list, bcrypt cost 12. `cmd/seed` never accepts a password as a flag or environment variable.
+
+## Authentication (Phase 1)
+
+- **Access token:** a JWT signed with HS256, and only HS256 (`alg: none`, RS256 and HS512 are rejected).
+  - `iss` and `aud` are checked, and the `kid` must be one of `JWT_ACCESS_SECRETS`. The first key signs and every listed key verifies, so keys rotate by prepending a new one.
+  - Lifetime is 15 minutes. It is stored in the `__Host-at` cookie (Secure, HttpOnly, SameSite=Lax, `Path=/`).
+  - Claims: `sub`, `sid`, `sa`, `tv`. Per-event roles are never in the token.
+- **Refresh token:** 32 random bytes, valid 30 days, stored in the `__Secure-rt` cookie with `Path=/api/auth`. The database keeps only its SHA-256.
+  - **Rotation:** each use issues a new token. A token reused within 30 s gets back the **same** successor, which is stored encrypted with AES-GCM (`DATA_ENC_KEY`, bound to the old session's ID). This stops concurrent tabs from logging each other out.
+  - **Reuse detection:** reuse after the 30 s window revokes the whole session family.
+- **Revocation:** every authenticated request re-checks `{disabled, tokenVersion}` through a per-process cache that is at most 10 s old.
+  - A password reset, password change, disable or super-admin change bumps `tokenVersion`, so old access tokens stop working within 10 s.
+  - A password reset revokes every session. A password change revokes every session except the current one.
+- **Passwords:** bcrypt with cost 12, 8–72 bytes, checked against a common-password list.
+  - Login takes the same path for an unknown email (it compares against a dummy hash) and returns the same error.
+  - Rate limits apply per IP **and** per account, so the per-account limit still works when IP data is unreliable.
+- **Generic responses:** register, forgot-password and resend-verification always return the same 202 message.
+  - Registering with an existing email emails the account owner a notice instead.
+  - A **stub** account (created by an admin issuing a ticket) can be claimed only through an emailed claim or reset link. Registering with its email never grants access.
+- **Email tokens:** single use, stored as SHA-256 only. Lifetimes: verify 24 h, reset 30 min, claim 24 h.
+  - In the outbox, the token inside each link is encrypted at rest (AES-GCM, with the email kind as associated data).
+  - Each address receives at most 3 such emails per hour.
+  - Link pages remove `?token=` from the address bar and set `referrer: no-referrer`.
+- **TOTP:** RFC 6238 (SHA-1, 6 digits, 30 s, ±1 step), with the secret encrypted at rest.
+  - **Replay protection:** `totpLastStep` is advanced with a conditional update, so a code can't be used twice, even by concurrent requests.
+  - **Pending logins:** a password login that still needs a code expires after 5 min and allows at most 5 attempts.
+  - **Recovery codes:** 10 single-use codes, stored hashed.
+  - **Super-admins:** **must** enrol. Until they do, every API route except enrolment, `me` and `logout` returns `totp_enrolment_required`. They cannot disable TOTP.
+- **Step-up:** disabling TOTP and regenerating recovery codes need the password (plus TOTP) entered within the last 5 minutes. Changing the password needs the current password (plus TOTP) in the same request.
+- **Last super-admin:** the guard runs in a transaction that also writes a shared guard document (`counters{_id:"guard:superadmins"}`). Concurrent demotions therefore conflict and are retried, which prevents write skew. Tested with concurrent mutual demotions.
+- **Page guards are UX, not security.**
+  - `src/proxy.go` redirects signed-out visitors away from `/manage`, `/my` and `/admin`.
+  - The layouts redirect expired sessions and unenrolled super-admins, sending a blocking 307.
+  - Next renders the page alongside its layout, so a page's **static** markup can still appear in a redirect response. Protected data is only ever loaded through the API, which authorises every request. **Rule: pages never embed protected data at build time.**
 
 ## Database users
 

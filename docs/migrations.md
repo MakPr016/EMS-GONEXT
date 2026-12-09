@@ -43,6 +43,10 @@ Only use the helpers. Each of them also works in dry-run mode.
 
 **Append-only collections** (`event_revisions`, `payment_events`, `audit_logs`) are never rewritten, and `BatchUpdate` refuses them. Their documents carry `schemaV`, and readers handle every version.
 
+**Verify after evolution.** When a later migration changes a collection's validator or adds
+indexes, earlier migrations' `Verify` must not assert the superseded validator: only the latest
+migration that sets a validator verifies it (earlier ones verify existence and their own indexes).
+
 ## Expand / contract
 
 Breaking changes are spread over releases so that every running app version can work with the database at every step.

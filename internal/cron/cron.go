@@ -11,6 +11,7 @@ package cron
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -30,9 +31,12 @@ type Summary struct {
 }
 
 // Job is one periodic task. Run must stop when ctx is done and report what remains.
+// Order fixes the run order: reconcile 10, expire 20, assign_invoice_numbers 30, jobs 40,
+// outbox 50, stats 60, housekeeping 80+.
 type Job struct {
-	Name string
-	Run  func(ctx context.Context, d *mongo.Database, now time.Time) (Summary, error)
+	Name  string
+	Order int
+	Run   func(ctx context.Context, d *mongo.Database, now time.Time) (Summary, error)
 }
 
 // TotalBudget is the overall time budget of one cron invocation (under typical HTTP timeouts).
@@ -40,7 +44,8 @@ const TotalBudget = 20 * time.Second
 
 var jobs = []Job{
 	{
-		Name: "instances",
+		Name:  "instances",
+		Order: 90,
 		Run: func(ctx context.Context, d *mongo.Database, now time.Time) (Summary, error) {
 			n, err := appinstance.DeleteStale(ctx, d, now)
 			return Summary{Processed: n}, err
@@ -48,8 +53,11 @@ var jobs = []Job{
 	},
 }
 
-// Register appends a job (later phases).
-func Register(j Job) { jobs = append(jobs, j) }
+// Register adds a job (from cronjobs) and keeps the list sorted by Order.
+func Register(j Job) {
+	jobs = append(jobs, j)
+	sort.SliceStable(jobs, func(a, b int) bool { return jobs[a].Order < jobs[b].Order })
+}
 
 // Names lists registered jobs in run order.
 func Names() []string {

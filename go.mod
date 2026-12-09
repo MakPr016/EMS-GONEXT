@@ -4,8 +4,10 @@ go 1.26.0
 
 require (
 	filippo.io/age v1.4.0
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/oklog/ulid/v2 v2.1.2
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 	golang.org/x/crypto v0.60.0
 	golang.org/x/term v0.48.0
@@ -34,4 +36,7 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	gopkg.in/ini.v1 v1.67.3 // indirect
+	nextjs.org/go v0.0.0
 )
+
+replace nextjs.org/go => ./node_modules/next/go

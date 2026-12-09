@@ -13,6 +13,7 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string
+	Field   string // optional: the form field the error refers to
 	Headers map[string]string
 }
 
@@ -49,11 +50,13 @@ func WriteError(w http.ResponseWriter, r *http.Request, e *APIError) {
 	for k, v := range e.Headers {
 		w.Header().Set(k, v)
 	}
-	JSON(w, e.Status, map[string]any{
-		"error": map[string]string{
-			"code":      e.Code,
-			"message":   e.Message,
-			"requestId": logx.RequestID(r.Context()),
-		},
-	})
+	body := map[string]string{
+		"code":      e.Code,
+		"message":   e.Message,
+		"requestId": logx.RequestID(r.Context()),
+	}
+	if e.Field != "" {
+		body["field"] = e.Field
+	}
+	JSON(w, e.Status, map[string]any{"error": body})
 }
