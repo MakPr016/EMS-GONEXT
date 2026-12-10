@@ -87,7 +87,7 @@
   --card-foreground: #262626;
   --popover: #ffffff;
   --popover-foreground: #262626;
-  --primary: #ff5e1f;
+  --primary: #262626;
   --primary-foreground: #fffbf5;
   --secondary: #fffbf5;
   --secondary-foreground: #262626;
@@ -107,7 +107,7 @@
   --radius: 8px;
   --sidebar: #ffffff;
   --sidebar-foreground: #262626;
-  --sidebar-primary: #ff5e1f;
+  --sidebar-primary: #262626;
   --sidebar-primary-foreground: #fffbf5;
   --sidebar-accent: #fffbf5;
   --sidebar-accent-foreground: #262626;
@@ -123,8 +123,8 @@
   --card-foreground: #fffbf5;
   --popover: #262626;
   --popover-foreground: #fffbf5;
-  --primary: #ff5e1f;
-  --primary-foreground: #fffbf5;
+  --primary: #fffbf5;
+  --primary-foreground: #262626;
   --secondary: #333231;
   --secondary-foreground: #fffbf5;
   --muted: #333231;
@@ -187,7 +187,192 @@
   }
   /* Voltage-as-canvas hero surface */
   .bg-canvas-brand {
-    background-color: var(--kumo-brand);
-    color: var(--cream);
+    background-color: var(--cream);
+    color: var(--ink);
+  }
+}
+@layer components {
+  /* Rendered event descriptions (src/components/markdown.tsx). */
+  .markdown {
+    @apply text-base leading-relaxed text-foreground;
+    overflow-wrap: anywhere;
+  }
+  .markdown > * + * {
+    margin-top: 1rem;
+  }
+  .markdown h1,
+  .markdown h2 {
+    @apply mt-8 text-2xl leading-tight;
+  }
+  .markdown h3,
+  .markdown h4 {
+    @apply mt-6 text-lg;
+  }
+  .markdown a {
+    @apply text-kumo-brand underline underline-offset-4 hover:text-kumo-brand-hover;
+  }
+  .markdown ul {
+    @apply list-disc pl-6;
+  }
+  .markdown ol {
+    @apply list-decimal pl-6;
+  }
+  .markdown li + li {
+    margin-top: 0.25rem;
+  }
+  .markdown blockquote {
+    @apply border-l-2 border-kumo-brand pl-4 text-muted-foreground;
+  }
+  .markdown code {
+    @apply rounded bg-muted px-1 py-0.5 text-sm;
+  }
+  .markdown pre {
+    @apply overflow-x-auto rounded-md bg-muted p-4 text-sm;
+  }
+  .markdown pre code {
+    @apply bg-transparent p-0;
+  }
+  .markdown hr {
+    @apply border-border;
+  }
+  .markdown img {
+    @apply max-w-full rounded-md;
+  }
+  .markdown table {
+    @apply w-full border-collapse text-sm;
+  }
+  .markdown th,
+  .markdown td {
+    @apply border border-border px-3 py-2 text-left;
+  }
+}
+
+/* ------------------------------------------------------------------------------------------
+   Motion. One easing family: an expo-like ease-out for arrivals, a sharp in-out for the
+   curtain. Everything collapses to instant under prefers-reduced-motion.
+   ------------------------------------------------------------------------------------------ */
+:root {
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-curtain: cubic-bezier(0.76, 0, 0.24, 1);
+}
+
+@keyframes curtain-down {
+  from { clip-path: inset(0 0 100% 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@keyframes curtain-up {
+  from { clip-path: inset(0 0 0 0); }
+  to { clip-path: inset(0 0 100% 0); }
+}
+@keyframes rise {
+  from { transform: translateY(110%); }
+  to { transform: translateY(0); }
+}
+@keyframes rule-in {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Full-screen menu */
+.site-menu[data-state="open"] {
+  animation: curtain-down 700ms var(--ease-curtain) both;
+}
+.site-menu[data-state="closing"] {
+  animation: curtain-up 520ms var(--ease-curtain) both;
+  pointer-events: none;
+}
+.site-menu[data-state="open"] .site-menu-row {
+  animation: rule-in 900ms var(--ease-out) both;
+  animation-delay: calc(240ms + var(--i) * 70ms);
+}
+.site-menu[data-state="open"] .site-menu-label > span {
+  animation: rise 900ms var(--ease-out) both;
+  animation-delay: calc(300ms + var(--i) * 70ms);
+}
+.site-menu[data-state="open"] .site-menu-num {
+  animation: fade-in 600ms ease-out both;
+  animation-delay: calc(420ms + var(--i) * 70ms);
+}
+.site-menu[data-state="open"] .site-menu-foot {
+  animation: fade-up 800ms var(--ease-out) both;
+  animation-delay: calc(360ms + var(--i) * 70ms);
+}
+.site-menu[data-state="closing"] .site-menu-row,
+.site-menu[data-state="closing"] .site-menu-foot {
+  animation: fade-in 220ms ease-in reverse both;
+}
+/* Warm glow plus fine grain, so the curtain reads as a surface, not a flat fill. */
+.site-menu-grain {
+  background:
+    radial-gradient(60rem 40rem at 100% 110%, rgb(255 94 31 / 0.07), transparent 60%),
+    radial-gradient(40rem 30rem at -10% -10%, rgb(255 251 245 / 0.05), transparent 60%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.06'/%3E%3C/svg%3E");
+}
+
+/* Page transitions (React <ViewTransition> in app/template.tsx). The header stays put. */
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(site-header) {
+  animation: none;
+  z-index: 100;
+}
+::view-transition-old(site-header) {
+  display: none;
+}
+::view-transition-new(site-header) {
+  animation: none;
+}
+::view-transition-old(.page-exit) {
+  animation: 180ms ease-in both page-out;
+}
+::view-transition-new(.page-enter) {
+  animation: 520ms var(--ease-out) 120ms both page-in;
+}
+@keyframes page-out {
+  to { opacity: 0; transform: translateY(-8px); filter: blur(2px); }
+}
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(18px); filter: blur(4px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+
+/* Load reveals: put .reveal on an element, optionally with style="--i: n" for a stagger. */
+.reveal {
+  animation: fade-up 800ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+.reveal-line {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.08em;
+}
+.reveal-line > span {
+  display: inline-block;
+  animation: rise 1000ms var(--ease-out) both;
+  animation-delay: calc(120ms + var(--i, 0) * 90ms);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+  }
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
   }
 }

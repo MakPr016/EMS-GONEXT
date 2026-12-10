@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "backup",
+      "credentials": [{ "accessKey": "backupdev", "secretKey": "backupdev-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    },
+    {
+      "name": "media",
+      "credentials": [{ "accessKey": "mediadev", "secretKey": "mediadev-secret" }],
+      "actions": ["Admin:gonext-media", "Read:gonext-media", "Write:gonext-media", "List:gonext-media"]
+    }
+  ]
+}
