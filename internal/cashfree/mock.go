@@ -105,9 +105,16 @@ func (m *Mock) CreateOrder(ctx context.Context, r CreateOrderRequest) (*Order, e
 		return nil, errors.New("mock: timeout")
 	}
 	now := m.now()
-	exp := now.Add(15 * time.Minute)
+	// Mirror the real gateway's validation (verified in sandbox), so tests fail where it would.
+	if err := ValidateTags(r.OrderTags); err != nil {
+		return nil, &APIError{Status: 400, Code: "order_tags_invalid", Message: err.Error()}
+	}
+	exp := now.Add(20 * time.Minute)
 	if t, ok := ParseTime(r.OrderExpiryTime); ok {
 		exp = t
+		if !exp.After(now.Add(15 * time.Minute)) {
+			return nil, &APIError{Status: 400, Code: "order_expiry_time_invalid", Message: "order_expiry_time : Expiry time should be more than 15 min and less than 30 days"}
+		}
 	}
 	d := mockDoc{
 		ID: r.OrderID, CFOrderID: strconv.FormatInt(now.UnixNano()%1e12, 10), AmountPaise: r.AmountPaise,

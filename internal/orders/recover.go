@@ -2,7 +2,6 @@ package orders
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -148,8 +147,7 @@ func (s *Service) rebuild(ctx context.Context, r *recoveredOrder, rep *RecoverRe
 	if unit <= 0 || unit*int64(q) != r.amount {
 		unit = r.amount / int64(q)
 	}
-	var names []string
-	_ = json.Unmarshal([]byte(r.tags["attendeeNames"]), &names)
+	names := cashfree.DecodeNames(r.tags["attendeeNames"])
 	uid, stub, err := s.recoverUser(ctx, r)
 	if err != nil {
 		return nil, err

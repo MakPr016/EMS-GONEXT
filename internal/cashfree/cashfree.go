@@ -4,7 +4,9 @@
 //
 // Facts this package relies on (Cashfree docs, checked in Phase 3):
 //   - POST /orders creates an order; order_id is 3–45 characters of [A-Za-z0-9_-]; at most
-//     10 order_tags with values of at most 255 characters; order_expiry_time is ISO 8601.
+//     10 order_tags with values of at most 255 printable-ASCII characters and no double
+//     quotes (tags.go); order_expiry_time is ISO 8601 and must be more than 15 min ahead
+//     (both verified in sandbox).
 //   - GET /orders/{id}; GET /orders/{id}/payments returns a list with payment_status
 //     SUCCESS | NOT_ATTEMPTED | FAILED | USER_DROPPED | VOID | CANCELLED | PENDING.
 //   - PATCH /orders/{id} {"order_status":"TERMINATED"} may answer TERMINATION_REQUESTED, and

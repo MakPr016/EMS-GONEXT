@@ -107,9 +107,10 @@ func parsePayments(get Getenv) (*Payments, error) {
 		}
 		return time.Duration(n) * time.Minute
 	}
-	// Cashfree's documented minimum order expiry is 5 minutes (dashboard setting); 10 is the
-	// floor here so a slow checkout never races the expiry.
-	p.Hold = minutes("HOLD_MINUTES", 15, 10, 60)
+	// Cashfree's sandbox rejects order_expiry_time unless it is "more than 15 min" ahead
+	// (order_expiry_time_invalid, verified 2026-12-10), so 16 is the floor: it leaves a
+	// minute for the time between computing the expiry and Cashfree receiving it.
+	p.Hold = minutes("HOLD_MINUTES", 20, 16, 60)
 	p.HoldGrace = minutes("HOLD_GRACE_MINUTES", 5, 1, 30)
 	p.MaxActiveHolds = 1
 	if v := strings.TrimSpace(get("MAX_ACTIVE_HOLDS_PER_EVENT")); v != "" {

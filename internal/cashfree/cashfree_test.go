@@ -139,3 +139,38 @@ func TestHTTPClient(t *testing.T) {
 		t.Fatal("Definitive classification")
 	}
 }
+
+func TestTagsSafeForCashfree(t *testing.T) {
+	names := []string{"आशा शर्मा", `O"Brien`, "Ravi 🎉"}
+	v := EncodeNames(names)
+	if err := ValidateTags(map[string]string{"attendeeNames": v}); err != nil {
+		t.Fatalf("encoded names refused: %v", err)
+	}
+	if got := DecodeNames(v); strings.Join(got, "|") != strings.Join(names, "|") {
+		t.Fatalf("round trip: %q", got)
+	}
+	if got := DecodeNames(`["Asha","Ravi"]`); len(got) != 2 || got[1] != "Ravi" {
+		t.Fatalf("legacy JSON form: %q", got)
+	}
+	long := make([]string, 10)
+	for i := range long {
+		long[i] = strings.Repeat("नाम", 20)
+	}
+	v = EncodeNames(long)
+	got := DecodeNames(v)
+	if len(v) > MaxTagValueLen || len(got) == 0 || len(got) >= 10 || got[0] != long[0] {
+		t.Fatalf("truncation: len %d, %d names", len(v), len(got))
+	}
+	for _, bad := range []string{`say "hi"`, "आशा", "line\nbreak", strings.Repeat("a", 256)} {
+		if ValidateTags(map[string]string{"k": bad}) == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	many := map[string]string{}
+	for i := 0; i < 11; i++ {
+		many[strconv.Itoa(i)] = "x"
+	}
+	if ValidateTags(many) == nil {
+		t.Fatal("accepted 11 tags")
+	}
+}

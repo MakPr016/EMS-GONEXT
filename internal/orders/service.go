@@ -2,7 +2,6 @@ package orders
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"regexp"
 	"strconv"
@@ -363,15 +362,15 @@ func cashfreePhone(e164 string) string {
 }
 
 // orderTags carry what is needed to rebuild the order after a database restore (plan 1.1d).
+// Tag values must be ASCII without quotes (see cashfree.ValidateTags), so names are encoded.
 func orderTags(o *Order) map[string]string {
-	names, _ := json.Marshal(o.AttendeeNames)
 	return map[string]string{
 		"eventId":        o.EventID.Hex(),
 		"userId":         o.UserID.Hex(),
 		"quantity":       strconv.Itoa(o.Quantity),
 		"unitPricePaise": strconv.FormatInt(o.UnitPricePaise, 10),
-		"attendeeNames":  cashfree.Truncate(string(names), 255),
-		"schemaV":        "1",
+		"attendeeNames":  cashfree.EncodeNames(o.AttendeeNames),
+		"schemaV":        "2",
 	}
 }
 

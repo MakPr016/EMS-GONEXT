@@ -83,7 +83,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{d: d, c: c, now: time.Now().UTC().Truncate(time.Second)}
 	f.mock = &cashfree.Mock{D: d, Secret: secret, Now: f.clock}
 	f.cf = &countingCF{Mock: f.mock}
-	cfg := &config.Payments{CashfreeMode: "mock", CashfreeClientSecret: secret, Hold: 15 * time.Minute, HoldGrace: 5 * time.Minute,
+	cfg := &config.Payments{CashfreeMode: "mock", CashfreeClientSecret: secret, Hold: 20 * time.Minute, HoldGrace: 5 * time.Minute,
 		MaxActiveHolds: 1, GSTPercent: 18, OrgName: "Test Org"}
 	f.svc = &Service{Client: c, D: d, CF: f.cf, Cfg: cfg, AppURL: "https://app.example", Now: f.clock, Secrets: []string{secret}}
 	f.ev = &events.Service{Client: c, D: d, Now: f.clock}
@@ -456,7 +456,7 @@ func TestIT_OwnerCancelAndLatePayments(t *testing.T) {
 	e2 := f.event(t, 30000, 1)
 	b := f.user(t, "late@example.com")
 	lo := f.order(t, b, e2, 1)
-	f.advance(21 * time.Minute) // past the hold (15 + 5)
+	f.advance(26 * time.Minute) // past the hold (20 + 5)
 	if _, _, err := f.svc.RunExpire(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +553,7 @@ func TestIT_ThrottleExpiryAndAmbiguousCreate(t *testing.T) {
 	}
 
 	// Cashfree's order expires (no webhook is sent for that): the expire job settles it.
-	f.advance(21 * time.Minute)
+	f.advance(26 * time.Minute)
 	if n, _, err := f.svc.RunExpire(ctx); err != nil || n != 1 {
 		t.Fatalf("expire: n=%d err=%v", n, err)
 	}
@@ -595,7 +595,7 @@ func TestIT_RecoverOrdersAfterRestore(t *testing.T) {
 	// account is also missing.
 	lost := NewOrderNo(f.clock())
 	tags := map[string]string{"eventId": e.ID.Hex(), "userId": bson.NewObjectID().Hex(), "quantity": "2",
-		"unitPricePaise": "15000", "attendeeNames": `["Asha","Ravi"]`, "schemaV": "1"}
+		"unitPricePaise": "15000", "attendeeNames": cashfree.EncodeNames([]string{"Asha", "Ravi"}), "schemaV": "2"}
 	if _, err := f.mock.CreateOrder(ctx, cashfree.CreateOrderRequest{OrderID: lost, AmountPaise: 30000, OrderCurrency: "INR",
 		Customer:  cashfree.Customer{CustomerID: "x", CustomerEmail: "New.Buyer@example.com", CustomerPhone: "9123456780", CustomerName: "New Buyer"},
 		OrderTags: tags}); err != nil {
