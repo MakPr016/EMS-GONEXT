@@ -9,6 +9,7 @@ export function EventTabs({ id }: { id: string }) {
   const base = `/manage/events/${id}`;
   const tabs = [
     { href: base, label: "Details" },
+    { href: `${base}/stats`, label: "Stats" },
     { href: `${base}/orders`, label: "Orders" },
     { href: `${base}/attendees`, label: "Attendees" },
     { href: `${base}/checkin`, label: "Check-in" },

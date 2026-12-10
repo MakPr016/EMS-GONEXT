@@ -45,9 +45,14 @@ export function SiteHeader() {
               <Link href="/my/orders" className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
                 Orders
               </Link>
-              <Link href="/manage"className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+              <Link href="/manage" className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
                 Manage
               </Link>
+              {user.isSuperAdmin ? (
+                <Link href="/admin/users" className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+                  Admin
+                </Link>
+              ) : null}
               <Link href="/my/account" className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
                 {user.name.split(" ")[0]}
               </Link>

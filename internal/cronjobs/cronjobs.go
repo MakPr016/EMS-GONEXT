@@ -6,11 +6,15 @@ import (
 	"context"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"gonext/internal/alert"
 	"gonext/internal/auth"
 	"gonext/internal/cron"
 	"gonext/internal/db"
+	"gonext/internal/doctor"
 	_ "gonext/internal/events" // registers the event job handlers
 	"gonext/internal/invoices"
 	"gonext/internal/jobs"
@@ -90,4 +94,40 @@ func init() {
 			return cron.Summary{Processed: n}, err
 		},
 	})
+	cron.Register(cron.Job{
+		// The cheap doctor checks, once a day; any failure raises an alert (plan R3 A2.5).
+		Name:  "doctor_lite",
+		Order: 90,
+		Run: func(ctx context.Context, d *mongo.Database, now time.Time) (cron.Summary, error) {
+			due, err := claimDaily(ctx, d, "cron:doctor_lite", now)
+			if err != nil || !due {
+				return cron.Summary{Skipped: "ran in the last 24 hours"}, err
+			}
+			var failed int64
+			rs := doctor.Run(ctx, d, doctor.Options{Lite: true})
+			for _, r := range rs {
+				if r.Err != nil {
+					failed++
+					alert.Raise(ctx, "doctor_failed", "daily integrity check failed", "check", r.Name, "err", r.Err.Error())
+				}
+			}
+			return cron.Summary{Processed: int64(len(rs)), Errors: failed}, nil
+		},
+	})
+}
+
+// claimDaily records that a once-a-day job ran, reporting whether it was due. The marker lives
+// in stats_cache (the app can't write system). Of two concurrent claims, one fails on the
+// duplicate _id and skips.
+func claimDaily(ctx context.Context, d *mongo.Database, key string, now time.Time) (bool, error) {
+	r, err := d.Collection(db.CollStatsCache).UpdateOne(ctx,
+		bson.M{"_id": key, "computedAt": bson.M{"$lt": now.Add(-24 * time.Hour)}},
+		bson.M{"$set": bson.M{"computedAt": now}}, options.UpdateOne().SetUpsert(true))
+	if db.IsDuplicateKey(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return r.ModifiedCount+r.UpsertedCount == 1, nil
 }

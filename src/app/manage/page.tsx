@@ -24,7 +24,15 @@ export default async function ManageHome({ searchParams }: PageProps<"/manage">)
           <p className="text-mono-label uppercase text-muted-foreground">{deleted ? "Deleted" : "Dashboard"}</p>
           <h1 className="mt-1 text-4xl">{deleted ? "Deleted events" : "Events you manage"}</h1>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Link href="/manage/stats" className={buttonVariants({ variant: "ghost" })}>
+            Stats
+          </Link>
+          {events.some((e) => e.role === "admin" || e.role === "superadmin") ? (
+            <Link href="/manage/refunds" className={buttonVariants({ variant: "ghost" })}>
+              Refunds
+            </Link>
+          ) : null}
           {events.some((e) => e.role === "admin" || e.role === "superadmin") ? (
             <a href="/api/manage/export" className={buttonVariants({ variant: "outline" })} download>
               Export all

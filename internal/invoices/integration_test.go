@@ -105,10 +105,15 @@ func (f *fixture) event(t *testing.T, price int64, capacity int) (*events.Event,
 	return e, admin
 }
 
-func (f *fixture) doctorClean(t *testing.T) {
+// doctorClean runs every doctor check; skip names checks a test deliberately can't satisfy.
+func (f *fixture) doctorClean(t *testing.T, skip ...string) {
 	t.Helper()
+	skipped := map[string]bool{"schema_version": true}
+	for _, s := range skip {
+		skipped[s] = true
+	}
 	for _, r := range doctor.Run(context.Background(), f.d, doctor.Options{Restored: true}) {
-		if r.Err != nil && r.Name != "schema_version" {
+		if r.Err != nil && !skipped[r.Name] {
 			t.Errorf("doctor %s: %v", r.Name, r.Err)
 		}
 	}
@@ -180,7 +185,7 @@ func TestIT_NumberingOrderWindowAndFY(t *testing.T) {
 	if c, _ := f.d.Collection(db.CollOutbox).CountDocuments(ctx, bson.M{"kind": "invoice_ready"}); c != 6 {
 		t.Fatalf("%d invoice_ready emails", c)
 	}
-	f.doctorClean(t)
+	f.doctorClean(t, "records_orphans") // stand-in invoices have no orders
 }
 
 func TestIT_ConcurrentNumberingStaysContiguous(t *testing.T) {
@@ -207,7 +212,7 @@ func TestIT_ConcurrentNumberingStaysContiguous(t *testing.T) {
 	if n, _ := f.d.Collection(db.CollInvoices).CountDocuments(ctx, bson.M{"status": StatusIssued}); n != 120 {
 		t.Fatalf("%d issued", n)
 	}
-	f.doctorClean(t)
+	f.doctorClean(t, "records_orphans") // stand-in invoices have no orders
 }
 
 func TestIT_ManualIssueInvoiceRegenerateAndExports(t *testing.T) {

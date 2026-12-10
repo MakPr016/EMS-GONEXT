@@ -1,6 +1,6 @@
 # Security
 
-This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 5 (invoices, admin tickets, exports)**.
+This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 6 (stats and admin)**.
 
 ## Threat model (summary)
 
@@ -128,6 +128,14 @@ This file is written phase by phase. It is final at Phase 7 (hardening). Status:
 - **Voids** free the seat (`soldCount − 1`, `cancelSource = admin_void`), flag a paid order for refund of that ticket, email the buyer and write an audit row, all in one transaction. Admins only; a reason is required.
 - **Exports** are for event admins only (403 for coordinators, 404 for non-members) and rate-limited (20 per user per 10 minutes). Each successful export writes an audit row naming the event(s) and the type, never the data. Cells starting with `= + - @`, tab or CR are prefixed with `'` so spreadsheets don't run them as formulas. CSVs carry a UTF-8 BOM so Excel shows Indian scripts correctly. "Export all" covers only events where the caller is an admin (every event for a super-admin).
 - **Printable tickets** (`tickets/pdf`) are for admins only, at most 200 per PDF, audited (`tickets_printed`).
+
+## Stats and user administration (Phase 6)
+
+- **Stats access.** An event's dashboard (`/api/manage/events/<id>/stats`) is for its team (admins and coordinators); others get 404. The overview covers only events the caller is on the team of (every event for a super-admin, who also sees platform counts). The refunds-due list covers only events the caller administers.
+- **Stampede guard.** Dashboards are cached for 60 s in `stats_cache`. When an entry is stale, one request takes a 30 s lease (a conditional update on `leaseUntil`) and recomputes; concurrent readers get the stale figures marked `stale: true` (tested: 10 concurrent readers, 1 recompute). A failed recompute releases the lease.
+- **User directory** (`/api/admin/users`, `/admin/users`) is super-admin only (403 `forbidden` for anyone else, and the page renders not-found). Super-admins must have TOTP, as everywhere. Searches are literal (regex-escaped). Password hashes, recovery codes and TOTP secrets are never selected.
+- **Flag changes.** Promoting, demoting and disabling need a step-up (password and TOTP within 5 minutes); "may create events" doesn't. The last active super-admin can't be demoted or disabled, and nobody can disable themselves (one transaction with a guard document against write skew). Promotion, demotion and disabling bump `tokenVersion`, so the person's access token stops working at once; disabling also revokes every refresh session. Every change is audited (`user_flags_changed`, flags only).
+- **Daily integrity check.** The `doctor_lite` cron job runs the cheap doctor checks once per 24 hours (a marker in `stats_cache`; the app can't write `system`) and raises a `doctor_failed` alert for each failure. The full doctor (`cmd/doctor`) adds orphaned-record, ticket-state, refund-flag and failed-job checks.
 
 ## Database users
 
