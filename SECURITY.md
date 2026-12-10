@@ -1,6 +1,6 @@
 # Security
 
-This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 4 (tickets and check-in)**.
+This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 5 (invoices, admin tickets, exports)**.
 
 ## Threat model (summary)
 
@@ -119,6 +119,16 @@ This file is written phase by phase. It is final at Phase 7 (hardening). Status:
 - **Offline.** The scanner never queues scans. With no connection it shows "Offline — scan NOT recorded" and the person must be scanned again once it reconnects.
 - **Camera.** `Permissions-Policy` sets `camera=()` on every path and `camera=(self)` only on `/manage/events/:id/checkin` (the later header entry wins; checked by the smoke test).
 
+## Invoices, admin tickets and exports (Phase 5)
+
+- **Numbering integrity.** Invoices and receipts are numbered only by the `assign_invoice_numbers` cron job, under its lease (one writer). Each run of a financial year is one transaction: the FY counter is incremented by the batch size and every document is updated conditionally on still being `pending_number`; if any document changed, the transaction aborts and no number is consumed. Doctor checks that numbers run 1..N per FY and that each counter equals N (tested with two runners at once).
+- **Who sees documents.** A buyer downloads only their own invoice and receipt (`/api/orders/<no>/invoice|receipt`, 404 for anyone else, `409 invoice_pending` until numbered). Event admins download and reissue invoices for their events; coordinators get `403 insufficient_role`, non-members 404. PDFs are served `Cache-Control: private, no-store`.
+- **Reissue keeps history.** A reissue never edits an invoice: the old one becomes `void` (with reason, time and `replacedBy`) and a new one is created with `replaces`. Buyer GSTINs are validated. Audited (`invoice_regenerated`).
+- **Admin-issued tickets** (`orders/manual`): event admins only, on published events, within capacity (per-person limits don't apply). An unknown email gets a stub account the person can claim later. An optional `Idempotency-Key` makes a double submit issue once. Audited (`tickets_issued_manually`, with the quantity and payment kind only).
+- **Voids** free the seat (`soldCount − 1`, `cancelSource = admin_void`), flag a paid order for refund of that ticket, email the buyer and write an audit row, all in one transaction. Admins only; a reason is required.
+- **Exports** are for event admins only (403 for coordinators, 404 for non-members) and rate-limited (20 per user per 10 minutes). Each successful export writes an audit row naming the event(s) and the type, never the data. Cells starting with `= + - @`, tab or CR are prefixed with `'` so spreadsheets don't run them as formulas. CSVs carry a UTF-8 BOM so Excel shows Indian scripts correctly. "Export all" covers only events where the caller is an admin (every event for a super-admin).
+- **Printable tickets** (`tickets/pdf`) are for admins only, at most 200 per PDF, audited (`tickets_printed`).
+
 ## Database users
 
 | User | Role | Used by |
@@ -162,4 +172,6 @@ See `docs/backups.md`.
 - Refunds are manual (the `needsRefund` flag).
 - PDFs can't shape Indic scripts: ticket PDFs use the standard Latin fonts, so names in other scripts print as "?" (the ticket page itself shows them correctly).
 - The GST format is pending CA review (`docs/ca-review.md`).
-- Invoice numbers follow `paidAt` order only within the 2-minute settle window.
+- Invoice numbers follow `paidAt` order only within the 2-minute settle window. A reissued invoice is numbered in the FY of its reissue date, after invoices already numbered.
+- Voiding a ticket on a paid order doesn't issue a credit note or change the invoice (`docs/ca-review.md` #6).
+- Invoice and receipt PDFs use the standard Latin fonts: names in other scripts print as "?".

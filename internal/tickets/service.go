@@ -17,6 +17,7 @@ import (
 	"gonext/internal/db"
 	"gonext/internal/events"
 	"gonext/internal/orders"
+	"gonext/internal/outbox"
 )
 
 // Ticket statuses.
@@ -567,4 +568,138 @@ func (s *Service) Attendees(ctx context.Context, a events.Actor, eventID bson.Ob
 		return nil, err
 	}
 	return out, nil
+}
+
+// ---------------------------------------------------------------------------------------------
+// Admin void
+// ---------------------------------------------------------------------------------------------
+
+var (
+	ErrAdminsOnly       = errors.New("only event admins can do this")
+	ErrAlreadyCancelled = errors.New("this ticket is already cancelled")
+	ErrReasonRequired   = errors.New("give a reason (up to 300 characters)")
+)
+
+// Void cancels one ticket (cancelSource admin_void) and frees its seat, in one transaction.
+// On a paid order the ticket's price is flagged for refund (needsRefund, refundReason
+// ticket_voided, refundPaise += unit price). The buyer is emailed. Event admins only, on
+// published events; audited.
+func (s *Service) Void(ctx context.Context, a events.Actor, eventID bson.ObjectID, ticketNo, reason string) (*CheckinTicket, error) {
+	e, role, err := s.Events.Get(ctx, a, eventID)
+	if err != nil {
+		return nil, err
+	}
+	if role != events.RoleAdmin && role != events.RoleSuperAdmin {
+		return nil, ErrAdminsOnly
+	}
+	if err := activeForCheckin(e); err != nil {
+		return nil, err
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" || len([]rune(reason)) > 300 {
+		return nil, ErrReasonRequired
+	}
+	ticketNo = strings.ToUpper(strings.TrimSpace(ticketNo))
+	if !ticketNoRE.MatchString(ticketNo) {
+		return nil, ErrNotFound
+	}
+	now := s.now()
+	var t orders.Ticket
+	err = db.WithTx(ctx, s.Client, func(tx context.Context) error {
+		err := s.tickets().FindOneAndUpdate(tx,
+			bson.M{"ticketNo": ticketNo, "eventId": eventID, "status": bson.M{"$in": bson.A{StatusValid, StatusCheckedIn}}},
+			bson.M{"$set": bson.M{"status": StatusCancelled, "cancelSource": "admin_void", "cancelledAt": now, "voidReason": reason}},
+			options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&t)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			n, err := s.tickets().CountDocuments(tx, bson.M{"ticketNo": ticketNo, "eventId": eventID})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return ErrNotFound
+			}
+			return ErrAlreadyCancelled
+		}
+		if err != nil {
+			return err
+		}
+		var o orders.Order
+		if err := s.D.Collection(db.CollOrders).FindOne(tx, bson.M{"_id": t.OrderID}).Decode(&o); err != nil {
+			return err
+		}
+		refund := o.Status == orders.StatusPaid && o.UnitPricePaise > 0
+		if refund {
+			set := bson.M{"needsRefund": true, "updatedAt": now}
+			if o.RefundReason == nil {
+				set["refundReason"] = orders.RefundTicketVoided
+			}
+			if _, err := s.D.Collection(db.CollOrders).UpdateOne(tx, bson.M{"_id": o.ID},
+				bson.M{"$set": set, "$inc": bson.M{"refundPaise": o.UnitPricePaise}}); err != nil {
+				return err
+			}
+		}
+		if _, err := outbox.Enqueue(tx, s.D, outbox.Msg{
+			Kind: "ticket_voided", To: o.Buyer.Email, DedupeKey: "ticket_voided:" + t.ID.Hex(),
+			Payload: bson.M{"Name": o.Buyer.Name, "Title": e.Title, "Attendee": t.AttendeeName, "TicketNo": t.TicketNo,
+				"Refund": refund, "path": "/orders/" + o.OrderNo},
+		}); err != nil {
+			return err
+		}
+		if err := audit.Write(tx, s.D, audit.Entry{ActorID: a.UserID, Action: "ticket_voided", TargetType: "ticket", TargetID: t.ID,
+			Details: bson.M{"eventId": eventID, "orderId": o.ID, "refund": refund}, IP: a.IP}); err != nil {
+			return err
+		}
+		// Last write: the hot event document. An admin void frees the seat (plan R4 §2.6).
+		_, err = s.D.Collection(db.CollEvents).UpdateOne(tx, bson.M{"_id": eventID}, bson.M{"$inc": bson.M{"soldCount": -1}})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	ct, err := s.checkinTickets(ctx, []orders.Ticket{t}, true)
+	if err != nil {
+		return nil, err
+	}
+	return &ct[0], nil
+}
+
+// MaxPrint is the most tickets one printable PDF holds.
+const MaxPrint = 200
+
+// Printable returns tickets for the team to print, admins only: the given numbers, or else
+// every valid ticket of the event (at most MaxPrint). Audited.
+func (s *Service) Printable(ctx context.Context, a events.Actor, eventID bson.ObjectID, ticketNos []string) ([]orders.Ticket, *events.Event, error) {
+	e, role, err := s.Events.Get(ctx, a, eventID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if role != events.RoleAdmin && role != events.RoleSuperAdmin {
+		return nil, nil, ErrAdminsOnly
+	}
+	if err := activeForCheckin(e); err != nil {
+		return nil, nil, err
+	}
+	f := bson.M{"eventId": eventID, "status": StatusValid}
+	if len(ticketNos) > 0 {
+		if len(ticketNos) > MaxPrint {
+			ticketNos = ticketNos[:MaxPrint]
+		}
+		f["ticketNo"] = bson.M{"$in": ticketNos}
+	}
+	cur, err := s.tickets().Find(ctx, f, options.Find().SetSort(bson.D{{Key: "createdAt", Value: 1}, {Key: "seq", Value: 1}}).SetLimit(MaxPrint))
+	if err != nil {
+		return nil, nil, err
+	}
+	var ts []orders.Ticket
+	if err := cur.All(ctx, &ts); err != nil {
+		return nil, nil, err
+	}
+	if len(ts) == 0 {
+		return nil, nil, ErrNotFound
+	}
+	if err := audit.Write(ctx, s.D, audit.Entry{ActorID: a.UserID, Action: "tickets_printed", TargetType: "event", TargetID: eventID,
+		Details: bson.M{"count": len(ts)}, IP: a.IP}); err != nil {
+		return nil, nil, err
+	}
+	return ts, e, nil
 }

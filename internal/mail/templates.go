@@ -108,6 +108,24 @@ Your tickets for it are no longer valid. If you paid, your order has been flagge
 {{.Link}}`,
 		Action: "View event",
 	},
+	"invoice_ready": {
+		Subject: "Invoice {{.InvoiceNo}}: {{.Title}}",
+		Text: `Hi {{.Name}},
+
+Your invoice {{.InvoiceNo}} for order {{.OrderNo}} ({{.Title}}) is ready. Download it from your order page:
+
+{{.Link}}`,
+		Action: "Download invoice",
+	},
+	"ticket_voided": {
+		Subject: "Ticket cancelled: {{.Title}}",
+		Text: `Hi {{.Name}},
+
+The organiser of {{.Title}} has cancelled the ticket for {{.Attendee}} ({{.TicketNo}}). It can no longer be used for entry.{{if .Refund}} Your order has been flagged for a refund of this ticket, which the organiser processes.{{end}}
+
+{{.Link}}`,
+		Action: "View order",
+	},
 }
 
 var layout = htmltpl.Must(htmltpl.New("layout").Parse(`<!doctype html><html><body style="margin:0;background:#fffbf5;font-family:Inter,Arial,sans-serif;color:#262626">

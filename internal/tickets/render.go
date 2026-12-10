@@ -28,11 +28,29 @@ func whereText(e *events.Event) string {
 
 // PDF renders a one-page A4 ticket. Text outside Latin script prints as "?" (see package pdf).
 func (s *Service) PDF(t *orders.Ticket, e *events.Event, orgName string) ([]byte, error) {
-	q, err := qrcode.New(s.QRPayload(t), qrcode.Medium)
-	if err != nil {
+	d := pdf.New("Ticket " + t.TicketNo + " - " + e.Title)
+	if err := s.addTicketPage(d, t, e, orgName); err != nil {
 		return nil, err
 	}
-	d := pdf.New("Ticket " + t.TicketNo + " - " + e.Title)
+	return d.Bytes()
+}
+
+// PDFMany renders one page per ticket (the team's printable tickets).
+func (s *Service) PDFMany(ts []orders.Ticket, e *events.Event, orgName string) ([]byte, error) {
+	d := pdf.New("Tickets - " + e.Title)
+	for i := range ts {
+		if err := s.addTicketPage(d, &ts[i], e, orgName); err != nil {
+			return nil, err
+		}
+	}
+	return d.Bytes()
+}
+
+func (s *Service) addTicketPage(d *pdf.Doc, t *orders.Ticket, e *events.Event, orgName string) error {
+	q, err := qrcode.New(s.QRPayload(t), qrcode.Medium)
+	if err != nil {
+		return err
+	}
 	img := d.AddBitmap(q.Bitmap())
 	p := d.AddPage(pdf.A4Width, pdf.A4Height)
 	const left, right = 56.0, pdf.A4Width - 56
@@ -95,5 +113,5 @@ func (s *Service) PDF(t *orders.Ticket, e *events.Event, orgName string) ([]byte
 		p.Text(left, y, 10, pdf.Regular, line)
 		y -= 14
 	}
-	return d.Bytes()
+	return nil
 }

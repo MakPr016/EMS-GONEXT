@@ -184,13 +184,19 @@ func (s *Service) rebuild(ctx context.Context, r *recoveredOrder, rep *RecoverRe
 // recoverUser finds the buyer: the tagged user ID, else an account with the same email, else a
 // new stub account (claimable later through the normal claim flow).
 func (s *Service) recoverUser(ctx context.Context, r *recoveredOrder) (bson.ObjectID, bool, error) {
-	users := s.D.Collection(db.CollUsers)
 	if uid, err := bson.ObjectIDFromHex(r.tags["userId"]); err == nil {
-		if n, _ := users.CountDocuments(ctx, bson.M{"_id": uid}); n > 0 {
+		if n, _ := s.D.Collection(db.CollUsers).CountDocuments(ctx, bson.M{"_id": uid}); n > 0 {
 			return uid, false, nil
 		}
 	}
-	email := strings.ToLower(strings.TrimSpace(r.customer.CustomerEmail))
+	return s.userByEmail(ctx, r.customer.CustomerEmail, r.customer.CustomerName, r.customer.CustomerPhone)
+}
+
+// userByEmail returns the account with this email, creating a stub (claimable later through
+// the emailed claim link) when there is none. The bool reports whether a stub was created.
+func (s *Service) userByEmail(ctx context.Context, rawEmail, rawName, rawPhone string) (bson.ObjectID, bool, error) {
+	users := s.D.Collection(db.CollUsers)
+	email := strings.ToLower(strings.TrimSpace(rawEmail))
 	if email == "" {
 		return bson.ObjectID{}, false, errors.New("no user and no customer email to recover")
 	}
@@ -204,13 +210,13 @@ func (s *Service) recoverUser(ctx context.Context, r *recoveredOrder) (bson.Obje
 	if !errors.Is(err, mongo.ErrNoDocuments) {
 		return bson.ObjectID{}, false, err
 	}
-	name := strings.TrimSpace(r.customer.CustomerName)
+	name := strings.TrimSpace(rawName)
 	if name == "" {
 		name = email
 	}
 	doc := bson.M{"_id": bson.NewObjectID(), "email": email, "name": name, "createdAt": s.now(), "tokenVersion": 0,
 		"isSuperAdmin": false, "canCreateEvents": false, "disabled": false, "stub": true}
-	if p, err := phone.Normalize(r.customer.CustomerPhone); err == nil {
+	if p, err := phone.Normalize(rawPhone); err == nil {
 		doc["phone"] = p
 	}
 	if _, err := users.InsertOne(ctx, doc); err != nil {

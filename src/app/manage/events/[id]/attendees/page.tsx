@@ -7,7 +7,9 @@ import { Input } from "@/components/ui/input";
 import { serverApi } from "@/lib/server-api";
 import { cancelSourceLabel, ticketStatusLabel, ticketTone, type AttendeeList } from "@/lib/tickets";
 import { cn } from "@/lib/utils";
+import { getManagedEvent } from "../../_components/data";
 import { UndoCheckin } from "./undo-checkin";
+import { VoidTicket } from "./void-ticket";
 
 export const metadata: Metadata = { title: "Attendees" };
 export const instant = false;
@@ -27,7 +29,13 @@ export default async function AttendeesPage({ params, searchParams }: PageProps<
   const qs = new URLSearchParams();
   if (status) qs.set("status", status);
   if (q) qs.set("q", q);
-  const r = await serverApi<AttendeeList>(`/api/manage/events/${id}/attendees${qs.size ? `?${qs}` : ""}`);
+  const [ev, r] = await Promise.all([
+    getManagedEvent(id),
+    serverApi<AttendeeList>(`/api/manage/events/${id}/attendees${qs.size ? `?${qs}` : ""}`),
+  ]);
+  if (!ev.ok) notFound();
+  const e = ev.data.event;
+  const canAdmin = (e.role === "admin" || e.role === "superadmin") && !e.deletedAt && e.status === "published";
   if (!r.ok) {
     if (r.status === 404) notFound();
     return <p className="text-muted-foreground">Attendees couldn&apos;t be loaded ({r.code}).</p>;
@@ -63,6 +71,11 @@ export default async function AttendeesPage({ params, searchParams }: PageProps<
             </Link>
           ))}
         </nav>
+        {canAdmin && counts.valid > 0 ? (
+          <a href={`/api/manage/events/${id}/tickets/pdf`} className="text-sm underline underline-offset-4" download>
+            Print all unused tickets (PDF)
+          </a>
+        ) : null}
         <form className="flex gap-2" action={`/manage/events/${id}/attendees`}>
           {status ? <input type="hidden" name="status" value={status} /> : null}
           <Input name="q" defaultValue={q} placeholder="Name, ticket or order no." aria-label="Search attendees" className="w-60" />
@@ -107,8 +120,18 @@ export default async function AttendeesPage({ params, searchParams }: PageProps<
                       <p className="mt-1 text-xs text-muted-foreground">{cancelSourceLabel[t.cancelSource]}</p>
                     ) : null}
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
                     {t.status === "checked_in" ? <UndoCheckin eventId={id} ticketNo={t.ticketNo} name={t.attendeeName} /> : null}
+                    {canAdmin && t.status === "valid" ? (
+                      <a
+                        href={`/api/manage/events/${id}/tickets/pdf?ticketNo=${t.ticketNo}`}
+                        className="px-2 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                        download
+                      >
+                        PDF
+                      </a>
+                    ) : null}
+                    {canAdmin && t.status !== "cancelled" ? <VoidTicket eventId={id} ticketNo={t.ticketNo} name={t.attendeeName} /> : null}
                   </td>
                 </tr>
               ))}

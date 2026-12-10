@@ -34,8 +34,13 @@ export type OrderView = {
     removed: boolean;
   } | null;
   tickets: { ticketNo: string; attendeeName: string; status: "valid" | "checked_in" | "cancelled" }[];
+  invoice?: DocRef;
+  receipt?: DocRef;
   maintenance?: boolean;
 };
+
+/** An invoice or receipt: numbered ("issued") or still waiting for its number. */
+export type DocRef = { status: "pending_number" | "issued"; number?: string };
 
 export type MyOrder = {
   orderNo: string;
@@ -62,6 +67,7 @@ export type ManageOrder = {
   refundReason?: string;
   createdAt: string;
   paidAt?: string;
+  invoice?: DocRef;
 };
 
 export const orderStatusLabel: Record<OrderStatus, string> = {

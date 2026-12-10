@@ -24,11 +24,18 @@ export default async function ManageHome({ searchParams }: PageProps<"/manage">)
           <p className="text-mono-label uppercase text-muted-foreground">{deleted ? "Deleted" : "Dashboard"}</p>
           <h1 className="mt-1 text-4xl">{deleted ? "Deleted events" : "Events you manage"}</h1>
         </div>
-        {canCreate && !deleted ? (
-          <Link href="/manage/events/new" className={buttonVariants()}>
-            New event
-          </Link>
-        ) : null}
+        <div className="flex items-center gap-3">
+          {events.some((e) => e.role === "admin" || e.role === "superadmin") ? (
+            <a href="/api/manage/export" className={buttonVariants({ variant: "outline" })} download>
+              Export all
+            </a>
+          ) : null}
+          {canCreate && !deleted ? (
+            <Link href="/manage/events/new" className={buttonVariants()}>
+              New event
+            </Link>
+          ) : null}
+        </div>
       </div>
       <div className="mt-6 flex gap-1 border-b border-border">
         <Tab href="/manage" active={!deleted}>

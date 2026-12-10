@@ -12,6 +12,7 @@ import (
 	"gonext/internal/cron"
 	"gonext/internal/db"
 	_ "gonext/internal/events" // registers the event job handlers
+	"gonext/internal/invoices"
 	"gonext/internal/jobs"
 	"gonext/internal/media"
 	"gonext/internal/orders"
@@ -32,6 +33,19 @@ func ordersRun(f func(*orders.Service, context.Context) (int64, int64, error)) f
 func init() {
 	cron.Register(cron.Job{Name: "reconcile", Order: 10, Run: ordersRun((*orders.Service).RunReconcile)})
 	cron.Register(cron.Job{Name: "expire", Order: 20, Run: ordersRun((*orders.Service).RunExpire)})
+	cron.Register(cron.Job{
+		// Numbers settled invoices and receipts (one writer: the cron lease), gap-free per FY.
+		Name:  "assign_invoice_numbers",
+		Order: 30,
+		Run: func(ctx context.Context, d *mongo.Database, now time.Time) (cron.Summary, error) {
+			c, err := db.Client()
+			if err != nil {
+				return cron.Summary{}, err
+			}
+			n, remaining, err := invoices.AssignNumbers(ctx, c, d, now)
+			return cron.Summary{Processed: n, Remaining: remaining}, err
+		},
+	})
 	cron.Register(cron.Job{
 		Name:  "jobs",
 		Order: 40,

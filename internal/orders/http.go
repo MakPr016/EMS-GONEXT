@@ -104,8 +104,10 @@ func MapError(err error) error {
 		return httpx.Err(http.StatusServiceUnavailable, "payment_provider", ErrPaymentProvider.Error())
 	case errors.Is(err, ErrIdempotencyMismatch):
 		return httpx.Err(http.StatusUnprocessableEntity, "idempotency_mismatch", ErrIdempotencyMismatch.Error())
+	case errors.Is(err, ErrAdminsOnly):
+		return httpx.Err(http.StatusForbidden, "insufficient_role", ErrAdminsOnly.Error())
 	}
-	return err
+	return events.MapError(err)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -133,6 +135,27 @@ type TicketView struct {
 	Status       string `json:"status"`
 }
 
+// DocRef is the state of an order's invoice or receipt: pending_number ("being generated")
+// or issued, with its number.
+type DocRef struct {
+	Status string `json:"status"`
+	Number string `json:"number,omitempty"`
+}
+
+// docRef finds the order's live invoice (or receipt) in coll.
+func (s *Service) docRef(ctx context.Context, coll, noField string, orderID bson.ObjectID) *DocRef {
+	var doc bson.M
+	err := s.D.Collection(coll).FindOne(ctx, bson.M{"orderId": orderID, "status": bson.M{"$ne": "void"}},
+		options.FindOne().SetSort(bson.D{{Key: "createdAt", Value: -1}})).Decode(&doc)
+	if err != nil {
+		return nil
+	}
+	ref := &DocRef{}
+	ref.Status, _ = doc["status"].(string)
+	ref.Number, _ = doc[noField].(string)
+	return ref
+}
+
 // View is an order as its owner sees it.
 type View struct {
 	OrderNo          string       `json:"orderNo"`
@@ -153,6 +176,8 @@ type View struct {
 	LastAttempt      *Attempt     `json:"lastAttempt,omitempty"`
 	Event            *EventRef    `json:"event"`
 	Tickets          []TicketView `json:"tickets"`
+	Invoice          *DocRef      `json:"invoice,omitempty"`
+	Receipt          *DocRef      `json:"receipt,omitempty"`
 	Maintenance      bool         `json:"maintenance,omitempty"`
 }
 
@@ -191,6 +216,10 @@ func (s *Service) view(ctx context.Context, o *Order) (*View, error) {
 		if t.Status == "valid" || t.Status == "checked_in" {
 			hasValid = true
 		}
+	}
+	if o.Status == StatusPaid || o.Status == StatusPaidNeedsRefund {
+		v.Invoice = s.docRef(ctx, db.CollInvoices, "invoiceNo", o.ID)
+		v.Receipt = s.docRef(ctx, db.CollReceipts, "receiptNo", o.ID)
 	}
 	// The online link is for ticket holders only.
 	if hasValid && v.Event != nil && !v.Event.Removed && ev.OnlineURL != nil {
@@ -426,6 +455,7 @@ type ManageItem struct {
 	RefundReason string     `json:"refundReason,omitempty"`
 	CreatedAt    time.Time  `json:"createdAt"`
 	PaidAt       *time.Time `json:"paidAt,omitempty"`
+	Invoice      *DocRef    `json:"invoice,omitempty"`
 }
 
 // HandleEventOrders: GET /api/manage/events/[id]/orders?status= (any team member).
@@ -466,15 +496,69 @@ func HandleEventOrders(w http.ResponseWriter, r *http.Request) error {
 	if err := cur.All(r.Context(), &os); err != nil {
 		return err
 	}
+	invs := map[bson.ObjectID]*DocRef{}
+	ids := make([]bson.ObjectID, 0, len(os))
+	for _, o := range os {
+		ids = append(ids, o.ID)
+	}
+	if cur, err := d.Collection(db.CollInvoices).Find(r.Context(), bson.M{"orderId": bson.M{"$in": ids}, "status": bson.M{"$ne": "void"}},
+		options.Find().SetProjection(bson.M{"orderId": 1, "status": 1, "invoiceNo": 1})); err == nil {
+		var list []struct {
+			OrderID   bson.ObjectID `bson:"orderId"`
+			Status    string        `bson:"status"`
+			InvoiceNo string        `bson:"invoiceNo"`
+		}
+		_ = cur.All(r.Context(), &list)
+		for _, i := range list {
+			invs[i.OrderID] = &DocRef{Status: i.Status, Number: i.InvoiceNo}
+		}
+	}
 	out := []ManageItem{}
 	for _, o := range os {
 		it := ManageItem{OrderNo: o.OrderNo, Status: o.Status, BuyerName: o.Buyer.Name, BuyerEmail: o.Buyer.Email, Quantity: o.Quantity,
-			AmountPaise: o.AmountPaise, Source: o.Source, NeedsRefund: o.NeedsRefund, CreatedAt: o.CreatedAt, PaidAt: o.PaidAt}
+			AmountPaise: o.AmountPaise, Source: o.Source, NeedsRefund: o.NeedsRefund, CreatedAt: o.CreatedAt, PaidAt: o.PaidAt,
+			Invoice: invs[o.ID]}
 		if o.RefundReason != nil {
 			it.RefundReason = *o.RefundReason
 		}
 		out = append(out, it)
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"orders": out})
+	return nil
+}
+
+// HandleManualIssue: POST /api/manage/events/[id]/orders/manual (event admins; optional
+// Idempotency-Key header).
+func HandleManualIssue(w http.ResponseWriter, r *http.Request) error {
+	p, err := principal(r)
+	if err != nil {
+		return err
+	}
+	s, err := service(r.Context())
+	if err != nil {
+		return err
+	}
+	es, err := events.Shared()
+	if err != nil {
+		return auth.ErrServiceMisconfigure
+	}
+	id, err := bson.ObjectIDFromHex(r.PathValue("id"))
+	if err != nil {
+		return httpx.ErrNotFound
+	}
+	if err := userLimit(r.Context(), s, "manual_issue_user", 60, 10*time.Minute, p.UserID); err != nil {
+		return err
+	}
+	var in ManualInput
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		return err
+	}
+	a := events.Actor{UserID: p.UserID, SuperAdmin: p.State.SuperAdmin, IP: clientIP(r)}
+	o, err := s.IssueManual(r.Context(), es, a, id, r.Header.Get("Idempotency-Key"), in)
+	if err != nil {
+		return MapError(err)
+	}
+	httpx.JSON(w, http.StatusCreated, map[string]any{"order": map[string]any{"orderNo": o.OrderNo, "status": o.Status,
+		"quantity": o.Quantity, "amountPaise": o.AmountPaise}})
 	return nil
 }

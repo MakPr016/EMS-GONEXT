@@ -67,6 +67,14 @@ func MapError(err error) error {
 		return httpx.Err(http.StatusConflict, "not_checked_in", ErrNotCheckedIn.Error())
 	case errors.Is(err, ErrNoEntry):
 		return httpx.Err(http.StatusConflict, "ticket_not_usable", ErrNoEntry.Error())
+	case errors.Is(err, ErrAdminsOnly):
+		return httpx.Err(http.StatusForbidden, "insufficient_role", ErrAdminsOnly.Error())
+	case errors.Is(err, ErrAlreadyCancelled):
+		return httpx.Err(http.StatusConflict, "already_cancelled", ErrAlreadyCancelled.Error())
+	case errors.Is(err, ErrReasonRequired):
+		e := httpx.Err(http.StatusUnprocessableEntity, "invalid", "Give a reason (up to 300 characters)")
+		e.Field = "reason"
+		return e
 	}
 	return events.MapError(err)
 }
@@ -272,5 +280,64 @@ func HandleAttendees(w http.ResponseWriter, r *http.Request) error {
 		return MapError(err)
 	}
 	httpx.JSON(w, http.StatusOK, list)
+	return nil
+}
+
+// HandleVoid: POST /api/manage/events/[id]/tickets/[ticketNo]/cancel {reason} (event admins).
+func HandleVoid(w http.ResponseWriter, r *http.Request) error {
+	a, s, err := team(r)
+	if err != nil {
+		return err
+	}
+	id, err := eventIDFrom(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if err := httpx.DecodeJSON(r, &in); err != nil {
+		return err
+	}
+	t, err := s.Void(r.Context(), a, id, r.PathValue("ticketNo"), in.Reason)
+	if err != nil {
+		return MapError(err)
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"ticket": t})
+	return nil
+}
+
+// HandleTeamPDF: GET /api/manage/events/[id]/tickets/pdf?ticketNo=T…&ticketNo=T… (event
+// admins). Without ticketNo it prints every valid ticket (up to MaxPrint).
+func HandleTeamPDF(w http.ResponseWriter, r *http.Request) error {
+	a, s, err := team(r)
+	if err != nil {
+		return err
+	}
+	id, err := eventIDFrom(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	ts, e, err := s.Printable(r.Context(), a, id, r.URL.Query()["ticketNo"])
+	if err != nil {
+		return MapError(err)
+	}
+	org := ""
+	if pc, err := config.LoadPayments(); err == nil {
+		org = pc.OrgName
+	}
+	b, err := s.PDFMany(ts, e, org)
+	if err != nil {
+		return err
+	}
+	noStore(w)
+	name := "tickets-" + e.Slug + ".pdf"
+	if len(ts) == 1 {
+		name = "ticket-" + ts[0].TicketNo + ".pdf"
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	_, _ = w.Write(b)
 	return nil
 }

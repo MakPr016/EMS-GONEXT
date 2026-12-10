@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { formatPrice, formatWhen } from "@/lib/events";
-import { orderStatusLabel, refundReasonLabel, statusTone, type OrderView } from "@/lib/orders";
+import { orderStatusLabel, refundReasonLabel, statusTone, type DocRef, type OrderView } from "@/lib/orders";
 
 declare global {
   interface Window {
@@ -228,6 +228,14 @@ export function OrderDetail({ initial, autoPay }: { initial: OrderView; autoPay:
             ))}
           </ul>
           <p className="mt-3 text-mono-label text-muted-foreground">Open a ticket for its QR code. Each person shows their own at the entrance.</p>
+          {order.needsRefund && order.refundReason === "ticket_voided" ? (
+            <p className="mt-3 rounded-md bg-muted px-3 py-2 text-sm">
+              The organiser cancelled {order.tickets.filter((t) => t.status === "cancelled").length > 1 ? "some tickets" : "a ticket"} on this
+              order. A refund for {order.tickets.filter((t) => t.status === "cancelled").length > 1 ? "them" : "it"} has been flagged and is
+              processed by the organiser.
+            </p>
+          ) : null}
+          <DocumentLink kind="invoice" orderNo={order.orderNo} doc={order.invoice} />
         </section>
       ) : null}
 
@@ -239,6 +247,7 @@ export function OrderDetail({ initial, autoPay }: { initial: OrderView; autoPay:
             {refundReasonLabel[order.refundReason ?? ""] ?? "the order couldn't be fulfilled"}. Your payment has been flagged for a full
             refund, which the organiser processes.
           </p>
+          <DocumentLink kind="receipt" orderNo={order.orderNo} doc={order.receipt} />
         </section>
       ) : null}
 
@@ -260,5 +269,25 @@ export function OrderDetail({ initial, autoPay }: { initial: OrderView; autoPay:
         </section>
       ) : null}
     </div>
+  );
+}
+
+// Invoices and receipts are numbered by a background job a few minutes after payment.
+function DocumentLink({ kind, orderNo, doc }: { kind: "invoice" | "receipt"; orderNo: string; doc?: DocRef }) {
+  if (!doc) return null;
+  const label = kind === "invoice" ? "invoice" : "receipt";
+  if (doc.status !== "issued") {
+    return (
+      <p className="mt-3 text-sm text-muted-foreground">
+        Your {label} is being generated. It&apos;ll be ready here in a few minutes{kind === "invoice" ? ", and we'll email you" : ""}.
+      </p>
+    );
+  }
+  return (
+    <p className="mt-3 text-sm">
+      <a href={`/api/orders/${orderNo}/${kind}`} className="text-kumo-brand underline underline-offset-4" download>
+        Download {label} {doc.number}
+      </a>
+    </p>
   );
 }
