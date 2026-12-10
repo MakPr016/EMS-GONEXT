@@ -5,4 +5,4 @@ package schema
 // RequiredSchemaVersion is the minimum applied migration version this build needs.
 // /api/health/ready returns 503 schema_behind below it, so deploys must migrate first.
 // A test in internal/migrate asserts it never exceeds the latest registered migration.
-const RequiredSchemaVersion = 5
+const RequiredSchemaVersion = 6

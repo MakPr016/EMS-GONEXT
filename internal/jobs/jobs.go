@@ -49,6 +49,7 @@ type Job struct {
 	Cursor     any           `bson:"cursor,omitempty" json:"-"`
 	Progress   *Progress     `bson:"progress,omitempty" json:"progress,omitempty"`
 	Attempts   int           `bson:"attempts" json:"attempts"`
+	Prepared   bool          `bson:"prepared,omitempty" json:"-"`
 	LastError  *string       `bson:"lastError,omitempty" json:"lastError,omitempty"`
 	LeaseUntil *time.Time    `bson:"leaseUntil,omitempty" json:"-"`
 	CreatedAt  time.Time     `bson:"createdAt" json:"createdAt"`
@@ -67,6 +68,10 @@ type BatchResult struct {
 type Handler struct {
 	// Total counts the work up front for progress display (optional).
 	Total func(ctx context.Context, d *mongo.Database, j *Job) (int64, error)
+	// Prepare runs once before the first batch, outside any transaction, for work that needs
+	// external calls (e.g. terminating payment-gateway orders). It must be safe to repeat; the
+	// job is marked prepared only after it succeeds.
+	Prepare func(ctx context.Context, d *mongo.Database, j *Job) error
 	// Batch processes the next batch after j.Cursor. It runs inside a transaction (tx); it must
 	// only touch the database through tx and must not do external I/O.
 	Batch func(tx context.Context, d *mongo.Database, j *Job) (BatchResult, error)
@@ -160,6 +165,18 @@ func runJob(ctx context.Context, c *mongo.Client, d *mongo.Database, j *Job, now
 	h, ok := handler(j.Kind)
 	if !ok {
 		return 0, fail(ctx, d, j, fmt.Errorf("no handler for job kind %q", j.Kind), now(), true)
+	}
+	if h.Prepare != nil && !j.Prepared {
+		if err := h.Prepare(ctx, d, j); err != nil {
+			if ctx.Err() != nil {
+				return 0, nil
+			}
+			return 0, fail(ctx, d, j, fmt.Errorf("prepare: %w", err), now(), false)
+		}
+		if _, err := coll.UpdateByID(ctx, j.ID, bson.M{"$set": bson.M{"prepared": true}}); err != nil {
+			return 0, err
+		}
+		j.Prepared = true
 	}
 	if h.Total != nil && (j.Progress == nil || (j.Progress.Total == 0 && j.Progress.Done == 0)) {
 		if total, err := h.Total(ctx, d, j); err == nil {

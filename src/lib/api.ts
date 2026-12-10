@@ -47,14 +47,17 @@ export function refreshSession(): Promise<boolean> {
   return refreshing;
 }
 
-type Options = { method?: string; body?: unknown; retry?: boolean };
+type Options = { method?: string; body?: unknown; retry?: boolean; headers?: Record<string, string> };
 
 export async function api<T = unknown>(path: string, opts: Options = {}): Promise<T> {
   const method = opts.method ?? (opts.body === undefined ? "GET" : "POST");
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
-    headers: opts.body === undefined && method === "GET" ? undefined : { "Content-Type": "application/json" },
+    headers: {
+      ...(opts.body === undefined && method === "GET" ? {} : { "Content-Type": "application/json" }),
+      ...opts.headers,
+    },
     body: opts.body === undefined ? (method === "GET" ? undefined : "{}") : JSON.stringify(opts.body),
   });
   if (res.status === 401 && opts.retry !== false && !path.startsWith("/api/auth/refresh")) {

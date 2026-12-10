@@ -3,7 +3,8 @@ package proxy
 // Go Proxy (plan Phase 1). Runs before routing for the signed-in areas only:
 //   - maintenance: serve a static maintenance page unless the request carries a valid operator
 //     bypass token (the API middleware applies the same gate to mutating /api requests);
-//   - sign-in: require a valid access token, otherwise redirect to /login?next=<path>. The login
+//   - sign-in (/manage, /my, /admin, /orders): require a valid access token, otherwise redirect
+//     to /login?next=<path>. Order ownership is checked by the API (non-owners get 404). The login
 //     page first tries a silent refresh (the refresh cookie is scoped to /api/auth and is not
 //     sent here) and returns to `next` if it succeeds.
 //
@@ -37,6 +38,7 @@ var Config = proxy.Config{
 		{Source: "/manage/:path*"},
 		{Source: "/my/:path*"},
 		{Source: "/admin/:path*"},
+		{Source: "/orders/:path*"},
 		{Source: "/events/:slug"},
 	},
 }

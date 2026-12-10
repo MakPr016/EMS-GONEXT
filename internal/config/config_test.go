@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(m map[string]string) Getenv { return func(k string) string { return m[k] } }
@@ -59,5 +60,30 @@ func TestParseCIDRs(t *testing.T) {
 	}
 	if _, err := ParseCIDRs("nope"); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestParsePayments(t *testing.T) {
+	p, err := parsePayments(env(map[string]string{"CASHFREE_MODE": "mock", "CASHFREE_CLIENT_SECRET": "0123456789abcdef"}))
+	if err != nil || p.Hold != 15*time.Minute || p.HoldGrace != 5*time.Minute || p.MaxActiveHolds != 1 || p.GSTPercent != 0 || p.CashfreeAPIVersion != "2025-01-01" {
+		t.Fatalf("defaults: %+v %v", p, err)
+	}
+	bad := []map[string]string{
+		{},
+		{"CASHFREE_MODE": "mock", "CASHFREE_CLIENT_SECRET": "0123456789abcdef", "APP_ENV": "production", "ORG_NAME": "X"},
+		{"CASHFREE_MODE": "sandbox", "CASHFREE_CLIENT_ID": "id", "CASHFREE_CLIENT_SECRET": "s", "APP_ENV": "production", "ORG_NAME": "X"},
+		{"CASHFREE_MODE": "production", "CASHFREE_CLIENT_ID": "id"},
+		{"CASHFREE_MODE": "mock", "CASHFREE_CLIENT_SECRET": "0123456789abcdef", "HOLD_MINUTES": "3"},
+		{"CASHFREE_MODE": "production", "CASHFREE_CLIENT_ID": "id", "CASHFREE_CLIENT_SECRET": "s", "APP_ENV": "production"}, // ORG_NAME
+	}
+	for i, m := range bad {
+		if _, err := parsePayments(env(m)); err == nil {
+			t.Errorf("case %d accepted: %v", i, m)
+		}
+	}
+	p, err = parsePayments(env(map[string]string{"CASHFREE_MODE": "production", "CASHFREE_CLIENT_ID": "id", "CASHFREE_CLIENT_SECRET": "s",
+		"APP_ENV": "production", "ORG_NAME": "Org"}))
+	if err != nil || p.BaseURL() != "https://api.cashfree.com/pg" {
+		t.Fatalf("production: %v", err)
 	}
 }

@@ -27,6 +27,7 @@ const (
 	CollJobs           = "jobs"
 	CollStatsCache     = "stats_cache"
 	CollMedia          = "media"
+	CollCfMock         = "cf_mock"
 )
 
 // SystemMaintenanceID is the _id of the maintenance flag document in `system`.

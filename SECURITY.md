@@ -1,6 +1,6 @@
 # Security
 
-This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 2 (events)**.
+This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 3 (orders and payments)**.
 
 ## Threat model (summary)
 
@@ -88,6 +88,25 @@ This file is written phase by phase. It is final at Phase 7 (hardening). Status:
   - **Orphans:** a row is written as `pending` before storing; the transaction that links it marks it `attached`; cron deletes the objects of uploads still pending after an hour.
 - **Public cache:** event pages are cached for 60 s and revalidated with immediate expiry after every change, so a cancelled or deleted event is never served as live.
 - **Phase 7 CSP note:** the cover preview uses `blob:` URLs, so `img-src` on management pages needs `blob:`.
+
+## Orders and payments (Phase 3)
+
+- **No lost orders.** The order row (with its seats held) is committed before Cashfree is called. Every status change is in `statusHistory`. Every Cashfree payload (API responses, webhooks, reconcile results, rejected webhooks) is appended to `payment_events`, with customer email, phone, name and payment-instrument identifiers redacted.
+- **Settling exactly once.** Every transition is a conditional update on the current status, inside a transaction. Webhooks, page polls, cron and owner cancels can race safely; tests cover duplicate webhooks and fifty concurrent buyers for ten seats.
+- **Webhook authentication:**
+  - The signature is Base64 HMAC-SHA256 of `timestamp + raw body`, keyed with the client secret (the previous secret too, during rotation), and compared in constant time.
+  - The timestamp must be within 5 minutes.
+  - The raw bytes are verified before parsing, and bodies are capped at 64 KB.
+  - Bad or stale requests share a per-IP limit (30 per 10 min) that is checked *before* they are logged.
+  - A forged event can't block the genuine one: only signature-valid webhook rows are unique per payment.
+  - The webhook skips CSRF (it carries its own signature), never accepts a maintenance bypass, and returns 503 during maintenance so Cashfree retries.
+- **Payload assertions.** Before any move to paid, the order ID, amount (in paise), currency (INR) and `SUCCESS` status must match. A mismatch is logged as `type: mismatch`, raises an alert, and is never applied (tested with a ₹1 payment for a ₹500 order).
+- **Ownership.** Orders, ticket lists and the mock payment endpoint return 404 to anyone but the buyer. The event's online link is only returned to holders of a valid ticket. `/orders/*` is behind the proxy's sign-in check.
+- **Replays and holds.** `POST /api/orders` requires an `Idempotency-Key`: a replay returns the original order, and reusing the key for a different order is refused. One unpaid order per person per event (`MAX_ACTIVE_HOLDS_PER_EVENT`), and the per-person ticket limit includes held tickets; both are enforced inside the transaction (tested with 5 parallel attempts).
+- **Cashfree throttle.** Page polls and verify check Cashfree at most once per 10 s per order, via a race-free conditional update on `cf.lastCheckedAt`. During maintenance they don't call it at all.
+- **Mock gateway.** `CASHFREE_MODE=mock` simulates Cashfree, including signed webhooks, for development; configuration refuses it when `APP_ENV=production`. Its state lives in `cf_mock`, which production never writes.
+- **Secrets.** `CASHFREE_CLIENT_SECRET` never reaches the browser; the browser only receives the per-order `payment_session_id`.
+- **Phase 7 CSP note:** checkout loads `https://sdk.cashfree.com/js/v3/cashfree.js`, which needs to be allowed in `script-src`. Cashfree doesn't document its frame and connect origins, so they must be collected from a sandbox checkout's CSP reports before the policy is finalised.
 
 ## Database users
 

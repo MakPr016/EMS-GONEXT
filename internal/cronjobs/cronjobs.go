@@ -14,10 +14,24 @@ import (
 	_ "gonext/internal/events" // registers the event job handlers
 	"gonext/internal/jobs"
 	"gonext/internal/media"
+	"gonext/internal/orders"
 	"gonext/internal/outbox"
 )
 
+func ordersRun(f func(*orders.Service, context.Context) (int64, int64, error)) func(context.Context, *mongo.Database, time.Time) (cron.Summary, error) {
+	return func(ctx context.Context, d *mongo.Database, now time.Time) (cron.Summary, error) {
+		s, err := orders.Shared()
+		if err != nil {
+			return cron.Summary{Skipped: "payments not configured: " + err.Error()}, nil
+		}
+		n, remaining, err := f(s, ctx)
+		return cron.Summary{Processed: n, Remaining: remaining}, err
+	}
+}
+
 func init() {
+	cron.Register(cron.Job{Name: "reconcile", Order: 10, Run: ordersRun((*orders.Service).RunReconcile)})
+	cron.Register(cron.Job{Name: "expire", Order: 20, Run: ordersRun((*orders.Service).RunExpire)})
 	cron.Register(cron.Job{
 		Name:  "jobs",
 		Order: 40,

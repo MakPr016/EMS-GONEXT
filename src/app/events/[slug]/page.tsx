@@ -6,6 +6,7 @@ import { MarkdownView } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
 import { formatPrice, formatWhen } from "@/lib/events";
 import { getAvailability, getPublicEvent } from "@/lib/public-events";
+import { GetTickets } from "./get-tickets";
 
 // The event is loaded at request time (from the 60-second runtime cache) before anything is
 // sent, so an unknown, draft or deleted event gets a real 404 rather than a streamed one.
@@ -100,7 +101,7 @@ export default async function EventPage({ params }: PageProps<"/events/[slug]">)
             <p className="text-mono-label uppercase text-muted-foreground">Ticket</p>
             <p className="mt-1 text-3xl font-medium">{formatPrice(event.pricePaise)}</p>
             <Suspense fallback={<p className="mt-4 h-10 animate-pulse rounded bg-muted" aria-hidden />}>
-              <AvailabilityPanel slug={event.slug} />
+              <AvailabilityPanel slug={event.slug} eventId={event.id} />
             </Suspense>
           </div>
         </aside>
@@ -109,7 +110,7 @@ export default async function EventPage({ params }: PageProps<"/events/[slug]">)
   );
 }
 
-async function AvailabilityPanel({ slug }: { slug: string }) {
+async function AvailabilityPanel({ slug, eventId }: { slug: string; eventId: string }) {
   const a = await getAvailability(slug);
   if (!a) return null;
   let state: { label: string; tone: "default" | "secondary" | "destructive" };
@@ -123,7 +124,7 @@ async function AvailabilityPanel({ slug }: { slug: string }) {
     <div className="mt-4 space-y-4">
       <Badge variant={state.tone}>{state.label}</Badge>
       {a.registrationOpen ? (
-        <p className="rounded-md border border-border bg-cream px-3 py-2 text-sm">Ticket booking opens in the next release.</p>
+        <GetTickets eventId={eventId} slug={slug} pricePaise={a.pricePaise} maxPerOrder={a.maxPerOrder} seatsLeft={a.seatsLeft} />
       ) : null}
     </div>
   );

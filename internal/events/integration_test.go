@@ -213,6 +213,7 @@ func TestIT_UpdateRolesVersionsAndNoop(t *testing.T) {
 	if _, _, err := f.svc.Update(ctx, admin, e.ID, Input{Version: cur.Version, Capacity: Opt[int]{Set: true, V: 9}}); err == nil {
 		t.Fatal("capacity below sold accepted")
 	}
+	_, _ = f.d.Collection(db.CollEvents).UpdateByID(ctx, e.ID, bson.M{"$set": bson.M{"soldCount": 0, "reservedCount": 0}})
 	if n := len(f.revisions(t, e.ID)); n != cur.Version {
 		t.Fatalf("revisions %d != version %d", n, cur.Version)
 	}
@@ -357,26 +358,39 @@ func TestIT_TeamGuards(t *testing.T) {
 }
 
 // seedTickets inserts n valid tickets for event e across users (each user holds two tickets
-// on one paid order), mimicking the Phase 4 shapes.
+// on one paid ₹200-per-ticket order with its invoice), in the shapes internal/orders writes.
 func (f *fixture) seedTickets(t *testing.T, e *Event, n int) []bson.ObjectID {
 	t.Helper()
 	ctx := context.Background()
+	now := f.clock()
 	var users []bson.ObjectID
-	var ticketDocs, orderDocs []any
+	var ticketDocs, orderDocs, invoiceDocs []any
 	for i := 0; i < n; i += 2 {
 		u := f.user(t, "holder"+bson.NewObjectID().Hex()+"@example.com", false, false)
 		users = append(users, u.UserID)
 		order := bson.NewObjectID()
-		orderDocs = append(orderDocs, bson.M{"_id": order, "eventId": e.ID, "userId": u.UserID, "status": "paid", "amountPaise": int64(20000)})
-		for k := 0; k < 2 && i+k < n; k++ {
-			ticketDocs = append(ticketDocs, bson.M{"_id": bson.NewObjectID(), "eventId": e.ID, "orderId": order, "userId": u.UserID, "status": TicketValid})
+		q := 2
+		if i+1 >= n {
+			q = 1
 		}
+		orderNo := "ORD_" + secure.RandomCrockford(26)
+		names := []string{}
+		for k := 0; k < q; k++ {
+			names = append(names, "Guest")
+			ticketDocs = append(ticketDocs, bson.M{"_id": bson.NewObjectID(), "ticketNo": "T" + secure.RandomCrockford(12),
+				"orderId": order, "orderNo": orderNo, "seq": k + 1, "eventId": e.ID, "userId": u.UserID, "attendeeName": "Guest",
+				"qrSecret": "s", "status": TicketValid, "createdAt": now})
+		}
+		orderDocs = append(orderDocs, bson.M{"_id": order, "orderNo": orderNo, "eventId": e.ID, "userId": u.UserID,
+			"quantity": q, "unitPricePaise": int64(20000), "amountPaise": int64(20000 * q), "currency": "INR", "status": "paid",
+			"source": "web", "attendeeNames": names, "needsRefund": false, "paidAt": now, "createdAt": now, "updatedAt": now})
+		invoiceDocs = append(invoiceDocs, bson.M{"status": "pending_number", "orderId": order, "orderNo": orderNo, "eventId": e.ID,
+			"userId": u.UserID, "paidAt": now, "snapshot": bson.M{}, "lines": bson.A{}, "totals": bson.M{}, "createdAt": now})
 	}
-	if _, err := f.d.Collection(db.CollOrders).InsertMany(ctx, orderDocs); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.d.Collection(db.CollTickets).InsertMany(ctx, ticketDocs); err != nil {
-		t.Fatal(err)
+	for coll, docs := range map[string][]any{db.CollOrders: orderDocs, db.CollTickets: ticketDocs, db.CollInvoices: invoiceDocs} {
+		if _, err := f.d.Collection(coll).InsertMany(ctx, docs); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, _ = f.d.Collection(db.CollEvents).UpdateByID(ctx, e.ID, bson.M{"$set": bson.M{"soldCount": n}})
 	return users

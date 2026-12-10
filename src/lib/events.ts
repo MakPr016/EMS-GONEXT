@@ -31,6 +31,8 @@ export type Availability = {
   registrationOpen: boolean;
   opensAt?: string;
   ended: boolean;
+  maxPerOrder: number;
+  pricePaise: number;
 };
 
 export type Capabilities = {

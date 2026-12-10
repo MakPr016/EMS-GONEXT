@@ -72,6 +72,31 @@ The organiser has changed the details of {{.Title}}. It now starts {{.When}}{{if
 Your ticket is still valid; there's nothing you need to do.`,
 		Action: "View event",
 	},
+	"order_confirmation": {
+		Subject: "Your tickets: {{.Title}}",
+		Text: `Hi {{.Name}},
+
+You're going to {{.Title}}. {{.Quantity}} ticket(s), {{.Amount}}. Order {{.OrderNo}}.
+
+When: {{.When}}{{if .Where}}
+Where: {{.Where}}{{end}}
+
+Your tickets are on your order page:
+
+{{.Link}}`,
+		Action: "View tickets",
+	},
+	"payment_received_needs_refund": {
+		Subject: "We received your payment, but couldn't issue tickets",
+		Text: `Hi {{.Name}},
+
+We received {{.Amount}} for order {{.OrderNo}} ({{.Title}}), but couldn't issue tickets because {{.Reason}}.
+
+Your payment has been flagged for a full refund, which the organiser processes. Your order page has a receipt and the latest status:
+
+{{.Link}}`,
+		Action: "View order",
+	},
 	"event_cancelled": {
 		Subject: "Cancelled: {{.Title}}",
 		Text: `Hi {{.Name}},

@@ -7,8 +7,8 @@
 //	go run ./cmd/ops post-restore --target-db DB --backup-id ID # RESTORE_MONGODB_URI
 //	go run ./cmd/ops outbox requeue --kind KIND --ids id1,id2  # MIGRATE_MONGODB_URI
 //	go run ./cmd/ops media init-bucket                         # MEDIA_S3_* (dev/test)
-//
-// recover-orders is added in Phase 3 (it needs the Cashfree client).
+//	go run ./cmd/ops recover-orders --since 2026-12-01T10:00:00Z [--dry-run]
+//	                                                            # MIGRATE_MONGODB_URI + CASHFREE_*
 package main
 
 import (
@@ -26,12 +26,14 @@ import (
 
 	"gonext/internal/audit"
 	"gonext/internal/backup"
+	"gonext/internal/cashfree"
 	"gonext/internal/config"
 	"gonext/internal/db"
 	"gonext/internal/maintenance"
 	"gonext/internal/media"
 	"gonext/internal/migrate"
 	"gonext/internal/opsenv"
+	"gonext/internal/orders"
 )
 
 func main() {
@@ -47,13 +49,15 @@ func actor() string { return "ops:" + migrate.Holder() }
 
 func run(ctx context.Context, args []string) error {
 	if len(args) < 1 {
-		return errors.New("usage: ops maintenance on|off|status|bypass-token | post-restore | outbox requeue | media init-bucket")
+		return errors.New("usage: ops maintenance on|off|status|bypass-token | post-restore | outbox requeue | media init-bucket | recover-orders")
 	}
 	switch args[0] {
 	case "maintenance":
 		return cmdMaintenance(ctx, args[1:])
 	case "post-restore":
 		return cmdPostRestore(ctx, args[1:])
+	case "recover-orders":
+		return cmdRecoverOrders(ctx, args[1:])
 	case "media":
 		if len(args) < 2 || args[1] != "init-bucket" {
 			return errors.New("usage: ops media init-bucket")
@@ -283,4 +287,48 @@ func cmdMediaInitBucket(ctx context.Context) error {
 	}
 	fmt.Println("media bucket ready:", cfg.S3Bucket)
 	return nil
+}
+
+// cmdRecoverOrders rebuilds orders that Cashfree knows but the database doesn't (after a
+// restore), then settles every unsettled order (plan R4 §1.1d; runbook step 8). Idempotent.
+func cmdRecoverOrders(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("recover-orders", flag.ExitOnError)
+	since := fs.String("since", "", "RFC 3339 start time (use the backup time minus 10 minutes)")
+	dry := fs.Bool("dry-run", false, "report what would be recovered without writing")
+	_ = fs.Parse(args)
+	from, err := time.Parse(time.RFC3339, *since)
+	if err != nil {
+		return errors.New("--since must be an RFC 3339 time, e.g. 2026-12-01T10:00:00Z")
+	}
+	cfg, err := config.LoadPayments()
+	if err != nil {
+		return err
+	}
+	c, d, err := opsenv.Connect(ctx, "MIGRATE_MONGODB_URI", "")
+	if err != nil {
+		return err
+	}
+	defer c.Disconnect(context.Background())
+	svc := &orders.Service{Client: c, D: d, Cfg: cfg, AppURL: opsenv.Get("APP_URL", ""),
+		Secrets: []string{cfg.CashfreeClientSecret, cfg.CashfreePrevSecret}}
+	if cfg.CashfreeMode == "mock" {
+		svc.CF = &cashfree.Mock{D: d, Secret: cfg.CashfreeClientSecret}
+	} else {
+		svc.CF = cashfree.NewHTTPClient(cfg)
+	}
+	rep, err := svc.Recover(ctx, from, *dry, actor())
+	if rep != nil {
+		fmt.Printf("scanned %d payment rows · recovered %d orders (%d stub accounts) · transitioned %d · needs refund %d\n",
+			rep.Scanned, rep.Recovered, rep.StubsCreated, rep.Transitioned, rep.NeedsRefund)
+		for _, e := range rep.Errors {
+			fmt.Println("  error:", e)
+		}
+		if *dry {
+			fmt.Println("(dry run: nothing was written)")
+		}
+	}
+	if err == nil && rep != nil && len(rep.Errors) > 0 {
+		err = fmt.Errorf("%d orders could not be recovered", len(rep.Errors))
+	}
+	return err
 }

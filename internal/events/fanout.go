@@ -31,9 +31,29 @@ const (
 	CancelSourceEventFanout = "event_fanout"
 )
 
+// CancelPendingOrders is phase 1 of the cancel fan-out: terminate the event's unpaid
+// payment-gateway orders and cancel them (plan R4 §1.3b). Set by internal/orders, which depends
+// on this package (not the other way round). Nil means there are no orders to handle (tests).
+var CancelPendingOrders func(ctx context.Context, eventID bson.ObjectID, reason string) error
+
 func init() {
 	jobs.Register(JobNotifyChanged, jobs.Handler{Total: countValidTickets, Batch: notifyChangedBatch})
-	jobs.Register(JobCancelFanout, jobs.Handler{Total: countValidTickets, Batch: cancelFanoutBatch})
+	jobs.Register(JobCancelFanout, jobs.Handler{Prepare: cancelPrepare, Total: countValidTickets, Batch: cancelFanoutBatch})
+}
+
+func cancelPrepare(ctx context.Context, d *mongo.Database, j *jobs.Job) error {
+	if CancelPendingOrders == nil {
+		return nil
+	}
+	id, err := jobEventID(j)
+	if err != nil {
+		return err
+	}
+	reason, _ := j.Payload["reason"].(string)
+	if reason != ReasonEventDeleted {
+		reason = ReasonEventCancelled
+	}
+	return CancelPendingOrders(ctx, id, reason)
 }
 
 func jobEventID(j *jobs.Job) (bson.ObjectID, error) {
@@ -154,8 +174,7 @@ func notifyChangedBatch(tx context.Context, d *mongo.Database, j *jobs.Job) (job
 // soldCount is left unchanged as the historical record), flags their paid orders for refund,
 // and emails each holder once.
 //
-// Phase 3 adds a first phase that terminates the event's created/pending Cashfree orders before
-// tickets are processed (plan R4 §1.3b).
+// Phase 1 (cancelPrepare) has already terminated and cancelled the event's unpaid orders.
 func cancelFanoutBatch(tx context.Context, d *mongo.Database, j *jobs.Job) (jobs.BatchResult, error) {
 	id, err := jobEventID(j)
 	if err != nil {

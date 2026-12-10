@@ -55,11 +55,18 @@ Note every command and its output in the incident document.
    curl -s https://<host>/api/health/ready
    ```
 
-8. **Recover orders created after the backup point.** This command ships in Phase 3; its Cashfree list endpoint is confirmed then.
+8. **Recover orders created after the backup point.** Needs `MIGRATE_MONGODB_URI` and the app's `CASHFREE_*` settings.
    ```bash
+   go run ./cmd/ops recover-orders --since <manifest.createdAt − 10 min> --dry-run   # what would change
    go run ./cmd/ops recover-orders --since <manifest.createdAt − 10 min>
    ```
-   It is idempotent, so the overlap is safe.
+   - **What it does:**
+     - It reads every payment since that time from Cashfree's reconciliation API (`POST /pg/recon`; rows carry the order's `order_tags` and customer details).
+     - It rebuilds orders the database doesn't have, with `source: recovered`. The buyer is found by user ID, then by email, otherwise created as a **stub** account they can claim later.
+     - It settles each one through the normal late-payment path, including the capacity check. An event that no longer exists gives `paid_needs_refund` with reason `event_missing_after_restore`.
+     - Finally it reconciles every order still awaiting payment.
+   - **Output:** a report (`scanned · recovered · stub accounts · transitioned · needs refund`). Every rebuilt order and every change is written to `audit_logs`.
+   - It is idempotent, so the overlap is safe and it can be re-run.
 
 9. **Smoke test with a bypass token.**
    ```bash

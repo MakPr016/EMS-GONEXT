@@ -7,6 +7,8 @@
 | **Primary:** Atlas continuous cloud backup with point-in-time restore | Atlas deployments | ≤ 1 min | ≤ 2 h |
 | **Secondary:** `cmd/backup`, an encrypted logical backup stored off-site | every deployment, including self-hosted | 6 h (scheduled), plus one before every migration | depends on size; the weekly drill records the actual RTO |
 
+**No schema changes during a dump.** A whole-deployment `mongodump --oplog` taken while databases or collections are being created or dropped can produce an archive whose oplog replay fails with `NamespaceNotFound` (seen in Phase 3 when integration-test packages ran in parallel against the dev cluster). On the dedicated production cluster the app never creates or drops collections; only migrations do, and they run *after* their backup. If a restore fails this way, take a new backup and restore that. Run the integration tests with `go test -p 1` so the backup test doesn't overlap other packages.
+
 **Images are not in these backups.** Event cover images live in the media bucket (`MEDIA_S3_*`), not in MongoDB. Protect that bucket with the storage provider's own tools: object versioning plus cross-region replication or a scheduled bucket copy. Objects are immutable and never deleted by the app (except unattached uploads after an hour), so versioning costs little. After a database restore, `media` rows point at keys that must still exist in the bucket.
 
 **Deployment requirement:** the app runs on its **own** replica set or Atlas cluster, shared with nothing else. Backups dump the whole deployment, and the restore copies the app database out of it.

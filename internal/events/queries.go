@@ -94,12 +94,14 @@ type Availability struct {
 	RegistrationOpen bool   `json:"registrationOpen"`
 	OpensAt          string `json:"opensAt,omitempty"`
 	Ended            bool   `json:"ended"`
+	MaxPerOrder      int    `json:"maxPerOrder"`
+	PricePaise       int64  `json:"pricePaise"`
 }
 
 // AvailabilityOf reports seats and registration state.
 func (s *Service) AvailabilityOf(e *Event) Availability {
 	now := s.now()
-	a := Availability{Status: e.Status, SeatsLeft: e.SeatsLeft(), Ended: !now.Before(e.EndsAt)}
+	a := Availability{Status: e.Status, SeatsLeft: e.SeatsLeft(), Ended: !now.Before(e.EndsAt), MaxPerOrder: e.MaxPerOrder, PricePaise: e.PricePaise}
 	a.SoldOut = a.SeatsLeft == 0
 	a.RegistrationOpen = e.RegistrationOpen(now) && !a.SoldOut
 	if e.RegOpensAt != nil && now.Before(*e.RegOpensAt) {
