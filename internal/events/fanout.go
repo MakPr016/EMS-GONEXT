@@ -221,7 +221,7 @@ func cancelFanoutBatch(tx context.Context, d *mongo.Database, j *jobs.Job) (jobs
 	}
 	path := "/events/" + e.Slug
 	if reason == ReasonEventDeleted {
-		path = "/" // a deleted event has no public page; Phase 4 links to the ticket list
+		path = "/my/tickets" // a deleted event has no public page
 	}
 	note := ""
 	if e.CancelReason != nil {

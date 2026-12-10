@@ -211,18 +211,23 @@ export function OrderDetail({ initial, autoPay }: { initial: OrderView; autoPay:
           ) : null}
           <ul className="mt-4 divide-y divide-border rounded-md border border-border">
             {order.tickets.map((t) => (
-              <li key={t.ticketNo} className="flex items-center justify-between gap-3 px-4 py-3">
-                <div>
-                  <p className="font-medium">{t.attendeeName}</p>
-                  <p className="text-mono-label text-muted-foreground">{t.ticketNo}</p>
-                </div>
-                <Badge variant={t.status === "cancelled" ? "destructive" : "secondary"}>
-                  {t.status === "valid" ? "Valid" : t.status === "checked_in" ? "Checked in" : "Cancelled"}
-                </Badge>
+              <li key={t.ticketNo}>
+                <Link href={`/my/tickets/${t.ticketNo}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted/50">
+                  <div>
+                    <p className="font-medium">{t.attendeeName}</p>
+                    <p className="text-mono-label text-muted-foreground">{t.ticketNo}</p>
+                  </div>
+                  <span className="flex items-center gap-3">
+                    <Badge variant={t.status === "cancelled" ? "destructive" : "secondary"}>
+                      {t.status === "valid" ? "Valid" : t.status === "checked_in" ? "Checked in" : "Cancelled"}
+                    </Badge>
+                    {t.status !== "cancelled" ? <span className="text-sm text-kumo-brand">QR code →</span> : null}
+                  </span>
+                </Link>
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-mono-label text-muted-foreground">QR codes for entry arrive with the check-in release.</p>
+          <p className="mt-3 text-mono-label text-muted-foreground">Open a ticket for its QR code. Each person shows their own at the entrance.</p>
         </section>
       ) : null}
 

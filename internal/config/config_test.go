@@ -87,3 +87,17 @@ func TestParsePayments(t *testing.T) {
 		t.Fatalf("production: %v", err)
 	}
 }
+
+func TestTicketsConfig(t *testing.T) {
+	get := func(m map[string]string) Getenv { return func(k string) string { return m[k] } }
+	if _, err := parseTickets(get(map[string]string{})); err == nil {
+		t.Fatal("missing TICKET_QR_SECRETS accepted")
+	}
+	if _, err := parseTickets(get(map[string]string{"TICKET_QR_SECRETS": "q1:short"})); err == nil {
+		t.Fatal("short QR secret accepted")
+	}
+	c, err := parseTickets(get(map[string]string{"TICKET_QR_SECRETS": "q2:" + strings.Repeat("b", 32) + ",q1:" + strings.Repeat("a", 32)}))
+	if err != nil || len(c.QRKeys) != 2 || c.QRKeys[0].ID != "q2" {
+		t.Fatalf("parse: %+v %v", c, err)
+	}
+}

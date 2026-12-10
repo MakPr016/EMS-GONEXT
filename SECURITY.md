@@ -1,6 +1,6 @@
 # Security
 
-This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 3 (orders and payments)**.
+This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 4 (tickets and check-in)**.
 
 ## Threat model (summary)
 
@@ -108,6 +108,17 @@ This file is written phase by phase. It is final at Phase 7 (hardening). Status:
 - **Secrets.** `CASHFREE_CLIENT_SECRET` never reaches the browser; the browser only receives the per-order `payment_session_id`.
 - **Phase 7 CSP note:** checkout loads `https://sdk.cashfree.com/js/v3/cashfree.js`, which needs to be allowed in `script-src`. Cashfree doesn't document its frame and connect origins, so they must be collected from a sandbox checkout's CSP reports before the policy is finalised.
 
+## Tickets and check-in (Phase 4)
+
+- **Signed QR codes.** A QR code carries `GN1.<kid>.<ticketNo>.<sig>`. The signature is the first 16 bytes of HMAC-SHA256 over the ticket number and a random per-ticket `qrSecret`, keyed by `TICKET_QR_SECRETS` (`kid:secret` list: the first signs, all verify). Because `qrSecret` exists only in the database, a code can't be made from a ticket number, and changing a ticket's `qrSecret` invalidates only that ticket's code. The check is constant time.
+- **Key rotation.** Prepend a new key; keep the old one until every event with tickets printed under it has ended, then remove it.
+- **Holder-only access.** `GET /api/tickets/<no>`, `/qr` and `/pdf` answer 404 to anyone but the ticket's owner. The QR and PDF are served `Cache-Control: private, no-store`, and only while the ticket is usable (valid or checked in, event published); a cancelled ticket or event answers 409. The online link appears only on the holder's ticket page, never in lists or public APIs. The ticket page for someone else's ticket renders the not-found page with `noindex` but HTTP 200 (the Cache Components request-time `notFound()` behaviour, as for `/orders/*`); nothing about the ticket is rendered.
+- **Check-in is atomic and audited.** `valid → checked_in` is one conditional update, so simultaneous scans on several phones record a ticket exactly once (tested with 10 parallel scans); the others see "already checked in at … by …". Every check-in and undo writes an `audit_logs` row with IDs only (`ticket_checkin`, `ticket_checkin_undo`, `manual: true` for typed numbers). Check-in never touches seat counts.
+- **What a scan reveals.** A forged, unknown or unreadable code gets `invalid` with no ticket details. A genuine code for another event gets `wrong_event`, also without details. A *typed* number for another event is treated as unknown, so typing numbers can't probe other events.
+- **Who.** Any team member (admin or coordinator) of the event can check in, undo and see the attendee list (with buyer emails); everyone else gets 404. Check-in is refused unless the event is published and not deleted.
+- **Offline.** The scanner never queues scans. With no connection it shows "Offline — scan NOT recorded" and the person must be scanned again once it reconnects.
+- **Camera.** `Permissions-Policy` sets `camera=()` on every path and `camera=(self)` only on `/manage/events/:id/checkin` (the later header entry wins; checked by the smoke test).
+
 ## Database users
 
 | User | Role | Used by |
@@ -146,8 +157,9 @@ See `docs/backups.md`.
 ## Known limits (running list)
 
 - A single event document serialises purchases for that event (the `// SCALE:` note, Phase 3).
-- No offline check-in.
+- No offline check-in: a scan without a connection is not recorded, and the scanner says so.
+- Camera scanning needs HTTPS (or localhost). It uses the browser's Barcode Detection API where available (Chrome, Edge) and otherwise `jsQR` 1.4.0 (Apache-2.0, no dependencies), loaded only on the check-in page when the camera starts. Frames are decoded on the device and never uploaded.
 - Refunds are manual (the `needsRefund` flag).
-- PDFs can't shape Indic scripts.
+- PDFs can't shape Indic scripts: ticket PDFs use the standard Latin fonts, so names in other scripts print as "?" (the ticket page itself shows them correctly).
 - The GST format is pending CA review (`docs/ca-review.md`).
 - Invoice numbers follow `paidAt` order only within the 2-minute settle window.

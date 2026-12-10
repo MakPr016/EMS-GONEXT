@@ -39,6 +39,9 @@ export function SiteHeader() {
         <div className="flex items-center gap-2">
           {user === undefined ? null : user ? (
             <>
+              <Link href="/my/tickets" className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+                Tickets
+              </Link>
               <Link href="/my/orders" className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
                 Orders
               </Link>
