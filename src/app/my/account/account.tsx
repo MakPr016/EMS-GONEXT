@@ -25,7 +25,7 @@ export function Account() {
     <div className="flex flex-col gap-6">
       <div>
         <p className="text-mono-label uppercase text-muted-foreground">Account</p>
-        <h1 className="mt-1 text-4xl">{user.name}</h1>
+        <h1 className="mt-1 text-3xl">{user.name}</h1>
         <p className="mt-2 flex flex-wrap items-center gap-2 text-muted-foreground">
           {user.email}
           {user.emailVerified ? <Badge variant="secondary">Verified</Badge> : <Badge variant="outline">Unverified</Badge>}

@@ -30,7 +30,7 @@ export default async function ManagedEventLayout({ children, params }: LayoutPro
             </Badge>
             <span className="text-mono-label text-muted-foreground">You: {roleLabel[e.role]}</span>
           </div>
-          <h1 className="mt-2 text-3xl leading-tight md:text-4xl">{e.title}</h1>
+          <h1 className="mt-2 text-2xl leading-tight md:text-3xl">{e.title}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {formatWhen(e.startsAt, e.endsAt, e.timezone)}
             {publicPage ? (

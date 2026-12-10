@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -47,6 +48,12 @@ export default async function EventPage({ params }: PageProps<"/events/[slug]">)
   const cancelled = event.status === "cancelled";
   return (
     <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-10">
+      <Link href="/events" className="group mb-6 inline-flex items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
+        <span aria-hidden className="transition-transform duration-500 group-hover:-translate-x-1">
+          ←
+        </span>
+        All events
+      </Link>
       {cancelled ? (
         <div role="status" className="mb-6 rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
           <strong className="font-medium">This event has been cancelled.</strong>
@@ -66,7 +73,7 @@ export default async function EventPage({ params }: PageProps<"/events/[slug]">)
       ) : null}
       <div className="mt-8 grid gap-10 md:grid-cols-[minmax(0,1fr)_300px]">
         <article className="min-w-0">
-          <h1 className="text-4xl leading-tight md:text-5xl">{event.title}</h1>
+          <h1 className="text-3xl leading-tight md:text-4xl">{event.title}</h1>
           {event.summary ? <p className="mt-3 text-lg text-muted-foreground">{event.summary}</p> : null}
           <dl className="mt-6 space-y-4 border-y border-border py-6">
             <div>

@@ -114,7 +114,7 @@ export function OrderDetail({ initial, autoPay }: { initial: OrderView; autoPay:
       <div>
         <p className="text-mono-label uppercase text-muted-foreground">Order {order.orderNo}</p>
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl leading-tight md:text-4xl">{ev ? ev.title : "Event"}</h1>
+          <h1 className="text-2xl leading-tight md:text-3xl">{ev ? ev.title : "Event"}</h1>
           <Badge variant={statusTone(order.status)}>{orderStatusLabel[order.status]}</Badge>
         </div>
         {ev ? (

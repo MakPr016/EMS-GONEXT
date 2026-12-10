@@ -128,7 +128,7 @@ func publicEvent(w http.ResponseWriter, r *http.Request, slug string) {
 <main style="max-width:560px;padding:24px;text-align:center"><p style="font-family:ui-monospace,monospace;font-size:12px;text-transform:uppercase;color:#757575;margin:0 0 8px">404</p>
 <h1 style="font-size:40px;font-weight:500;letter-spacing:-1px;margin:0 0 16px">Event not found</h1>
 <p style="font-size:17px;line-height:1.5;margin:0 0 24px">This event doesn't exist, hasn't been published yet, or has been removed.</p>
-<a href="/" style="display:inline-block;background:#ff5e1f;color:#fffbf5;text-decoration:none;padding:12px 24px;border-radius:9999px;font-weight:500">Browse events</a></main></body></html>`))
+<a href="/events" style="display:inline-block;background:#ff5e1f;color:#fffbf5;text-decoration:none;padding:12px 24px;border-radius:9999px;font-weight:500">Browse events</a></main></body></html>`))
 }
 
 func maintenancePage(w http.ResponseWriter, msg string) {

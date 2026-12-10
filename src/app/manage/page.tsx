@@ -22,7 +22,7 @@ export default async function ManageHome({ searchParams }: PageProps<"/manage">)
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-mono-label uppercase text-muted-foreground">{deleted ? "Deleted" : "Dashboard"}</p>
-          <h1 className="mt-1 text-4xl">{deleted ? "Deleted events" : "Events you manage"}</h1>
+          <h1 className="mt-1 text-3xl">{deleted ? "Deleted events" : "Events you manage"}</h1>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Link href="/manage/stats" className={buttonVariants({ variant: "ghost" })}>
@@ -94,7 +94,7 @@ function EventRow({ e }: { e: ManageListItem }) {
             // eslint-disable-next-line @next/next/no-img-element
             <img src={e.cover.md} alt="" width={800} height={450} loading="lazy" className="size-full object-cover" />
           ) : (
-            <div className="flex size-full items-center justify-center bg-canvas-brand text-lg font-medium">{d.day}</div>
+            <div className="flex size-full items-center justify-center bg-canvas-brand text-lg font-medium text-kumo-brand">{d.day}</div>
           )}
         </div>
         <div className="min-w-0 flex-1">

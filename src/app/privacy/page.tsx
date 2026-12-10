@@ -7,7 +7,7 @@ export default function PrivacyPage() {
   return (
     <main className="mx-auto w-full max-w-2xl px-6 py-16">
       <p className="text-mono-label uppercase text-muted-foreground">Version 2026-12</p>
-      <h1 className="mt-2 text-4xl">Privacy notice</h1>
+      <h1 className="mt-2 text-3xl">Privacy notice</h1>
       <div className="mt-6 flex flex-col gap-4 text-muted-foreground">
         <p>We collect your name, email address and (optionally) mobile number to run your account and issue tickets.</p>
         <p>Organisers of events you register for see the details needed to admit you. Payments are processed by Cashfree.</p>

@@ -6,15 +6,15 @@ export function EventCard({ event }: { event: PublicEvent }) {
   return (
     <Link
       href={`/events/${event.slug}`}
-      className="group flex flex-col overflow-hidden rounded-lg border border-border bg-card transition-colors hover:border-kumo-brand"
+      className="group flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card transition-[transform,border-color,box-shadow] duration-500 ease-[cubic-bezier(.16,1,.3,1)] hover:-translate-y-1 hover:border-kumo-brand hover:shadow-[0_18px_40px_-24px_rgb(38_38_38/0.45)] focus-visible:-translate-y-1"
     >
       <div className="relative aspect-video w-full overflow-hidden bg-cream">
         {event.cover ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={event.cover.md} alt="" width={800} height={450} loading="lazy" className="size-full object-cover" />
+          <img src={event.cover.md} alt="" width={800} height={450} loading="lazy" className="size-full object-cover transition-transform duration-700 ease-[cubic-bezier(.16,1,.3,1)] group-hover:scale-[1.04]" />
         ) : (
-          <div className="flex size-full items-center justify-center bg-canvas-brand">
-            <span className="text-4xl font-medium tracking-tight">{d.day}</span>
+          <div className="flex size-full items-center justify-center bg-canvas-brand transition-transform duration-700 ease-[cubic-bezier(.16,1,.3,1)] group-hover:scale-[1.04]">
+            <span className="text-3xl font-medium tracking-tight text-kumo-brand">{d.day}</span>
           </div>
         )}
       </div>

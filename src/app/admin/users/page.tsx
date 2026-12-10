@@ -41,7 +41,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
   return (
     <div>
       <p className="text-mono-label uppercase text-muted-foreground">Admin</p>
-      <h1 className="mt-1 text-4xl">Users</h1>
+      <h1 className="mt-1 text-3xl">Users</h1>
       <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
         Promoting, demoting or disabling asks for your password again. Disabling signs the person out everywhere at once. Every
         change is recorded in the audit log.

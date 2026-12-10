@@ -16,12 +16,12 @@ export default async function MyTicketsPage() {
   return (
     <div>
       <p className="text-mono-label uppercase text-muted-foreground">Account</p>
-      <h1 className="mt-1 text-4xl">My tickets</h1>
+      <h1 className="mt-1 text-3xl">My tickets</h1>
       {!r.ok ? <p className="mt-6 text-muted-foreground">Tickets couldn&apos;t be loaded. Reload to try again.</p> : null}
       {r.ok && tickets.length === 0 ? (
         <p className="mt-6 text-muted-foreground">
           No tickets yet.{" "}
-          <Link href="/" className="underline underline-offset-4">
+          <Link href="/events" className="underline underline-offset-4">
             Find an event
           </Link>
         </p>

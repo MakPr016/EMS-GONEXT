@@ -17,7 +17,7 @@ export default async function RefundsPage() {
       <Link href="/manage" className="text-mono-label text-muted-foreground hover:text-foreground">
         ← All events
       </Link>
-      <h1 className="mt-3 text-4xl">Refunds due</h1>
+      <h1 className="mt-3 text-3xl">Refunds due</h1>
       <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
         Orders that owe money back, on events you administer. Refunds are made by hand in the Cashfree dashboard (or in cash for
         offline payments) using the payment reference; the flag stays on the order as the record.
