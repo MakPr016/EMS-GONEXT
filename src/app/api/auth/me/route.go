@@ -9,5 +9,5 @@ import (
 
 // GET /api/auth/me
 func GET(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(auth.HandleMe)(w, r)
+	httpx.Wrap(auth.HandleMe, httpx.LimitSession)(w, r)
 }

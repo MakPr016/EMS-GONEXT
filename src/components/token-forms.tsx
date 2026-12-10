@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import * as React from "react";
 import { Field, FormMessage, useApiErrors } from "@/components/form";
 import { Button } from "@/components/ui/button";
+import { useTurnstile } from "@/components/turnstile";
 import { api } from "@/lib/api";
 
 /** Reads ?token= once and removes it from the address bar (keeps it out of history/referrers). */
@@ -46,6 +47,7 @@ export function VerifyEmail() {
 function ResendVerification() {
   const [sent, setSent] = React.useState<string | null>(null);
   const { fieldErrors, formError, reset, show } = useApiErrors();
+  const human = useTurnstile();
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     reset();
@@ -53,9 +55,11 @@ function ResendVerification() {
       const r = await api<{ message: string }>("/api/auth/resend-verification", {
         body: { email: new FormData(e.currentTarget).get("email") },
         retry: false,
+        headers: human.headers,
       });
       setSent(r.message);
     } catch (err) {
+      human.reset();
       show(err);
     }
   }
@@ -68,7 +72,10 @@ function ResendVerification() {
         <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
           <FormMessage>{formError}</FormMessage>
           <Field label="Email" name="email" type="email" autoComplete="email" required error={fieldErrors.email} />
-          <Button type="submit">Send a new link</Button>
+          {human.widget}
+          <Button type="submit" disabled={!human.ready}>
+            Send a new link
+          </Button>
         </form>
       )}
     </div>

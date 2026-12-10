@@ -1,5 +1,6 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
+import { apiURL, forwardedFor } from "@/lib/api-base";
 import type { Availability, PublicEvent } from "@/lib/events";
 
 // Public event data, cached at runtime (plan A1.6). Callers must `await connection()` first so
@@ -8,11 +9,7 @@ import type { Availability, PublicEvent } from "@/lib/events";
 // Cached for ~60 s and tagged, so the Go service's revalidate call (/api/ops/revalidate) makes
 // edits visible immediately.
 
-function apiURL(path: string): URL {
-  const base = process.env.APP_URL;
-  if (!base) throw new Error("APP_URL is not set");
-  return new URL(path, base);
-}
+// Cached helpers run at most once a minute per key, so they are keyed on this server's address.
 
 export type Upcoming = { events: PublicEvent[]; nextCursor?: string };
 
@@ -41,7 +38,7 @@ export async function getPublicEvent(slug: string): Promise<EventLookup> {
 
 /** Seats and registration state: never cached. */
 export async function getAvailability(slug: string): Promise<Availability | null> {
-  const res = await fetch(apiURL(`/api/events/${slug}/availability`), { cache: "no-store" });
+  const res = await fetch(apiURL(`/api/events/${slug}/availability`), { cache: "no-store", headers: await forwardedFor() });
   if (!res.ok) return null;
   return (await res.json()) as Availability;
 }

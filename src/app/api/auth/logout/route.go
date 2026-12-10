@@ -9,5 +9,5 @@ import (
 
 // POST /api/auth/logout
 func POST(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(auth.HandleLogout, httpx.MaxBody(1<<10))(w, r)
+	httpx.Wrap(auth.HandleLogout, httpx.MaxBody(1<<10), httpx.LimitSession)(w, r)
 }

@@ -9,5 +9,5 @@ import (
 
 // POST /api/auth/register
 func POST(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(auth.HandleRegister, auth.LimitRegister, httpx.MaxBody(16<<10))(w, r)
+	httpx.Wrap(auth.HandleRegister, auth.LimitRegister, httpx.MaxBody(16<<10), httpx.RequireHuman())(w, r)
 }

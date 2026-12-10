@@ -9,5 +9,5 @@ import (
 
 // POST /api/auth/resend-verification
 func POST(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(auth.HandleResendVerification, auth.LimitEmailReq, httpx.MaxBody(4<<10))(w, r)
+	httpx.Wrap(auth.HandleResendVerification, auth.LimitEmailReq, httpx.MaxBody(4<<10), httpx.RequireHuman())(w, r)
 }

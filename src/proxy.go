@@ -9,7 +9,13 @@ package proxy
 //     sent here) and returns to `next` if it succeeds.
 //
 // Per-event authorisation happens in the API (it needs event membership); this proxy only checks
-// that someone is signed in. The CSP nonce is added here in Phase 7.
+// that someone is signed in.
+//
+// CSP (Phase 7): every page under these paths gets a fresh nonce. It goes into the downstream
+// request's Content-Security-Policy header, where Next.js reads it and adds it to every script
+// it renders, and into the response header. The layouts of these areas are request-time only
+// (instant = false + connection()), so no prerendered shell is ever served without the nonce.
+// Public pages get the 'unsafe-inline' policy from next.config.ts instead (internal/csp).
 //
 // Public event pages (/events/<slug>): an unknown, draft or deleted slug gets a real 404 here.
 // With Cache Components the page's own notFound() runs after the static shell has been sent, so
@@ -20,6 +26,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -27,6 +34,7 @@ import (
 
 	"gonext/internal/auth"
 	"gonext/internal/config"
+	"gonext/internal/csp"
 	"gonext/internal/events"
 	"gonext/internal/httpx"
 	"gonext/internal/logx"
@@ -63,7 +71,19 @@ func Proxy(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?next="+url.QueryEscape(next), http.StatusTemporaryRedirect)
 		return
 	}
-	proxy.Next(w)
+	nonce := csp.Nonce()
+	policy := csp.Policy(csp.Options{
+		Nonce:     nonce,
+		Dev:       os.Getenv("NODE_ENV") == "development",
+		HTTPS:     cfg.AppURL != nil && cfg.AppURL.Scheme == "https",
+		Turnstile: os.Getenv("TURNSTILE_SECRET") != "",
+	})
+	h := r.Header.Clone()
+	h.Set("Host", r.Host)
+	h.Set("Content-Security-Policy", policy)
+	h.Set("X-Nonce", nonce)
+	w.Header().Set("Content-Security-Policy", policy)
+	proxy.Next(w, proxy.WithRequestHeaders(h))
 }
 
 // signedIn checks the access token's signature, issuer, audience and expiry. Revocation and

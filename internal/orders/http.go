@@ -277,6 +277,17 @@ func HandleCreate(w http.ResponseWriter, r *http.Request) error {
 	if err := userLimit(r.Context(), s, "order_create_user", 20, 10*time.Minute, p.UserID); err != nil {
 		return err
 	}
+	// The bot check comes after sign-in: a 401 retried after refresh must not spend the token.
+	// An idempotent replay of an existing order skips it (the client resends the same key).
+	if r.Header.Get("Idempotency-Key") == "" || !s.hasIdempotent(r.Context(), p.UserID, r.Header.Get("Idempotency-Key")) {
+		cfg, err := config.LoadCore()
+		if err != nil {
+			return err
+		}
+		if e := httpx.CheckHuman(r, cfg); e != nil {
+			return e
+		}
+	}
 	var in CreateInput
 	if err := httpx.DecodeJSON(r, &in); err != nil {
 		return err
@@ -561,4 +572,10 @@ func HandleManualIssue(w http.ResponseWriter, r *http.Request) error {
 	httpx.JSON(w, http.StatusCreated, map[string]any{"order": map[string]any{"orderNo": o.OrderNo, "status": o.Status,
 		"quantity": o.Quantity, "amountPaise": o.AmountPaise}})
 	return nil
+}
+
+// hasIdempotent reports whether the user already has an order for this Idempotency-Key.
+func (s *Service) hasIdempotent(ctx context.Context, uid bson.ObjectID, key string) bool {
+	n, err := s.D.Collection(db.CollOrders).CountDocuments(ctx, bson.M{"userId": uid, "idempotencyKey": key}, options.Count().SetLimit(1))
+	return err == nil && n > 0
 }

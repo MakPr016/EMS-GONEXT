@@ -9,5 +9,5 @@ import (
 
 // GET /api/manage/events/[id]/jobs
 func GET(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(events.HandleJobs)(w, r)
+	httpx.Wrap(events.HandleJobs, httpx.LimitManageRead)(w, r)
 }

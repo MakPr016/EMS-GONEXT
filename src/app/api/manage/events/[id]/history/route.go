@@ -9,5 +9,5 @@ import (
 
 // GET /api/manage/events/[id]/history
 func GET(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(events.HandleHistory)(w, r)
+	httpx.Wrap(events.HandleHistory, httpx.LimitManageRead)(w, r)
 }

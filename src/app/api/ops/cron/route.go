@@ -21,7 +21,7 @@ const MaxDuration = 60
 // POST /api/ops/cron — called by an external scheduler with `Authorization: Bearer $CRON_SECRET`.
 // Optional ?jobs=a,b runs a subset. During maintenance nothing runs (and ?jobs= is refused too).
 func POST(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(handle, httpx.SkipCSRF(), httpx.SkipMaintenance(), httpx.MaxBody(1<<10))(w, r)
+	httpx.Wrap(handle, httpx.SkipCSRF(), httpx.SkipMaintenance(), httpx.MaxBody(1<<10), httpx.LimitOps)(w, r)
 }
 
 func handle(w http.ResponseWriter, r *http.Request) error {

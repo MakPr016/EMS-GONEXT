@@ -28,7 +28,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: backup create --reason R | list | verify <id> | prune [--dry-run] | init-bucket")
+		fmt.Fprintln(os.Stderr, "usage: backup create --reason R | list | check [--max-age 7h] | verify <id> | prune [--dry-run] | init-bucket")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -100,6 +100,33 @@ func run(ctx context.Context, store *backup.Store, cmd string, args []string) er
 			return err
 		}
 		fmt.Println("backup", args[0], "verified: integrity, decryption and mongorestore --dryRun OK")
+		return nil
+
+	case "check":
+		// Freshness monitor for the ops scheduler: alert when the newest verified backup is
+		// older than --max-age (default 7h: one missed 6-hourly run).
+		fs := flag.NewFlagSet("check", flag.ExitOnError)
+		maxAge := fs.Duration("max-age", 7*time.Hour, "alert if the newest verified backup is older")
+		_ = fs.Parse(args)
+		ms, err := store.List(ctx)
+		if err != nil {
+			return err
+		}
+		var newest time.Time
+		for _, m := range ms {
+			if m.Verified && m.CreatedAt.After(newest) {
+				newest = m.CreatedAt
+			}
+		}
+		if newest.IsZero() || time.Since(newest) > *maxAge {
+			age := "none"
+			if !newest.IsZero() {
+				age = time.Since(newest).Round(time.Minute).String()
+			}
+			alert.Raise(ctx, "backup_stale", "no recent verified backup", "newestAge", age, "maxAge", maxAge.String())
+			return fmt.Errorf("newest verified backup age %s exceeds %s", age, *maxAge)
+		}
+		fmt.Printf("ok: newest verified backup is %s old\n", time.Since(newest).Round(time.Minute))
 		return nil
 
 	case "prune":

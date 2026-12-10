@@ -17,7 +17,7 @@ import (
 // `cmd/ops maintenance bypass-token`) into the __Host-mbypass cookie for browser smoke tests
 // during maintenance, then redirects home. Invalid or expired tokens get 404.
 func GET(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(handle, httpx.SkipMaintenance())(w, r)
+	httpx.Wrap(handle, httpx.SkipMaintenance(), httpx.LimitOps)(w, r)
 }
 
 func handle(w http.ResponseWriter, r *http.Request) error {

@@ -3,6 +3,7 @@
 //
 //	go run ./cmd/restore <backupId> [--target-db NAME] [--collections a,b]
 //	                     [--into-existing --i-understand-this-overwrites] [--scratch-uri URI]
+//	go run ./cmd/restore drill [--keep]
 //
 // After the data is restored it: turns maintenance ON in the target, re-applies the gonextApp
 // role, runs `migrate verify` and `doctor --restored` against the target, and prints a report.
@@ -10,6 +11,11 @@
 // Environment (ops only): RESTORE_MONGODB_URI (restorer user on the target deployment),
 // BACKUP_AGE_IDENTITY_FILE, BACKUP_S3_*; optional RESTORE_SCRATCH_URI (otherwise a scratch
 // mongod is started with Docker), MONGO_TOOLS_DIR.
+//
+// `drill` is the weekly restore drill (plan C, Phase 7): it restores the newest verified backup
+// into a throwaway <db>_drill_<time> database, runs migrate verify and doctor --restored, prints
+// the measured restore time (the RTO evidence), drops the drill database (unless --keep) and
+// raises a `restore_drill_failed` alert on any failure. Schedule it on the ops host.
 package main
 
 import (
@@ -23,6 +29,9 @@ import (
 	"strings"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"gonext/internal/alert"
 	"gonext/internal/backup"
 	"gonext/internal/doctor"
 	"gonext/internal/migrate"
@@ -40,7 +49,14 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: restore <backupId> [--target-db NAME] [--collections a,b] [--into-existing --i-understand-this-overwrites]")
+		return errors.New("usage: restore <backupId> [--target-db NAME] [--collections a,b] [--into-existing --i-understand-this-overwrites] | restore drill [--keep]")
+	}
+	if args[0] == "drill" {
+		err := drill(ctx, args[1:])
+		if err != nil {
+			alert.Raise(ctx, "restore_drill_failed", "weekly restore drill failed", "err", err.Error())
+		}
+		return err
 	}
 	id := args[0]
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
@@ -97,7 +113,16 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	c, tdb, err := opsenv.Connect(ctx, "RESTORE_MONGODB_URI", *target)
+	if err := verifyTarget(ctx, *target); err != nil {
+		return err
+	}
+	fmt.Println("\nnext: follow docs/runbooks/restore.md from step 4 (cmd/ops post-restore).")
+	return nil
+}
+
+// verifyTarget re-applies the app role, then runs migrate verify and doctor --restored.
+func verifyTarget(ctx context.Context, target string) error {
+	c, tdb, err := opsenv.Connect(ctx, "RESTORE_MONGODB_URI", target)
 	if err != nil {
 		return err
 	}
@@ -107,8 +132,9 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("re-apply gonextApp role in target: %w", err)
 	}
 	fmt.Println("\nmigrate verify:")
-	if err := (&migrate.Runner{DB: tdb}).Verify(ctx); err != nil {
-		fmt.Println("  FAILED:", err)
+	verr := (&migrate.Runner{DB: tdb}).Verify(ctx)
+	if verr != nil {
+		fmt.Println("  FAILED:", verr)
 	} else {
 		fmt.Println("  ok")
 	}
@@ -121,9 +147,70 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("  %-20s %s\n", r.Name, status)
 	}
-	fmt.Println("\nnext: follow docs/runbooks/restore.md from step 4 (cmd/ops post-restore).")
-	if !doctor.OK(results) {
-		return errors.New("doctor reported failures on the restored database")
+	var failed []string
+	if verr != nil {
+		failed = append(failed, "migrate verify")
 	}
+	if !doctor.OK(results) {
+		failed = append(failed, "doctor")
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("restored database failed: %s", strings.Join(failed, ", "))
+	}
+	return nil
+}
+
+func drill(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("drill", flag.ExitOnError)
+	keep := fs.Bool("keep", false, "keep the drill database for inspection")
+	scratch := fs.String("scratch-uri", opsenv.Get("RESTORE_SCRATCH_URI", ""), "disposable mongod for --oplogReplay")
+	_ = fs.Parse(args)
+	env, err := opsenv.Require("RESTORE_MONGODB_URI", "BACKUP_AGE_IDENTITY_FILE")
+	if err != nil {
+		return err
+	}
+	store, err := backup.StoreFromEnv()
+	if err != nil {
+		return err
+	}
+	ms, err := store.List(ctx)
+	if err != nil {
+		return err
+	}
+	var latest *backup.Manifest
+	for i := range ms {
+		if ms[i].Verified && (latest == nil || ms[i].CreatedAt.After(latest.CreatedAt)) {
+			latest = &ms[i]
+		}
+	}
+	if latest == nil {
+		return errors.New("no verified backup to drill")
+	}
+	target := strings.Replace(backup.DefaultTargetName(opsenv.AppDBName(), time.Now()), "_restore_", "_drill_", 1)
+	fmt.Printf("drill: restoring %s (taken %s ago) into %s\n", latest.BackupID, time.Since(latest.CreatedAt).Round(time.Minute), target)
+	start := time.Now()
+	rs := &backup.Restorer{Store: store, Tools: backup.Tools{Dir: opsenv.Get("MONGO_TOOLS_DIR", "")},
+		TargetURI: env["RESTORE_MONGODB_URI"], IdentityFile: env["BACKUP_AGE_IDENTITY_FILE"], ScratchURI: *scratch, Log: os.Stdout}
+	rep, err := rs.Restore(ctx, latest.BackupID, backup.RestoreOptions{TargetDB: target})
+	restoreTime := time.Since(start)
+	if err == nil {
+		err = verifyTarget(ctx, target)
+	}
+	total := time.Since(start)
+	if !*keep {
+		if c, tdb, cerr := opsenv.Connect(context.Background(), "RESTORE_MONGODB_URI", target); cerr == nil {
+			// Roles live in admin.system.roles and survive dropDatabase.
+			_ = tdb.RunCommand(context.Background(), bson.D{{Key: "dropAllRolesFromDatabase", Value: 1}}).Err()
+			if derr := tdb.Drop(context.Background()); derr != nil {
+				fmt.Println("drill: could not drop", target, ":", derr)
+			}
+			_ = c.Disconnect(context.Background())
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("drill of %s: %w", latest.BackupID, err)
+	}
+	fmt.Printf("\nDRILL OK backup=%s restore=%s total=%s mismatches=%d (RTO target: 2h)\n",
+		latest.BackupID, restoreTime.Round(time.Second), total.Round(time.Second), len(rep.Mismatches))
 	return nil
 }

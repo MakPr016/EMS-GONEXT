@@ -10,7 +10,7 @@ export default async function ManageLayout({ children }: LayoutProps<"/manage">)
   const nav = [
     { href: "/manage", label: "Events" },
     { href: "/manage?tab=deleted", label: "Deleted events" },
-    ...(user.isSuperAdmin ? [{ href: "/admin/users", label: "Users", soon: true }] : []),
+    ...(user.isSuperAdmin ? [{ href: "/admin/users", label: "Users", soon: false }] : []),
   ];
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 gap-8 px-6 py-10">

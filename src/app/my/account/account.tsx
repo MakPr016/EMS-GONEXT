@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useStepUp } from "@/components/step-up";
-import { api, ApiError, type User } from "@/lib/api";
+import { api, type User } from "@/lib/api";
 
 export function Account() {
   const params = useSearchParams();
@@ -40,6 +40,7 @@ export function Account() {
       ) : null}
       <TwoFactor user={user} onChange={reload} />
       {!mustEnrol ? <ChangePassword user={user} /> : null}
+      {!mustEnrol ? <DeleteAccount user={user} /> : null}
     </div>
   );
 }
@@ -194,6 +195,103 @@ function TwoFactor({ user, onChange }: { user: User; onChange: () => void }) {
           <Button onClick={begin} className="self-start">
             Set up two-factor authentication
           </Button>
+        )}
+        {dialog}
+      </div>
+    </Section>
+  );
+}
+
+type DeletionPreview = {
+  upcomingTickets: number;
+  refundTickets: number;
+  pendingOrders: number;
+  soleAdminOf: { id: string; title: string }[];
+  lastSuperAdmin: boolean;
+  canDelete: boolean;
+};
+
+function DeleteAccount({ user }: { user: User }) {
+  const [preview, setPreview] = React.useState<DeletionPreview | null>(null);
+  const [confirmed, setConfirmed] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const { formError, reset, show } = useApiErrors();
+  const { run, dialog } = useStepUp(user);
+
+  async function start() {
+    reset();
+    try {
+      setPreview((await api<{ preview: DeletionPreview }>("/api/me/deletion")).preview);
+    } catch (err) {
+      show(err);
+    }
+  }
+  async function remove() {
+    reset();
+    setBusy(true);
+    try {
+      await run(async () => {
+        await api("/api/me", { method: "DELETE" });
+        // A full load drops every bit of signed-in client state.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign("/");
+      });
+    } catch (err) {
+      show(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Section title="Delete account" description="Removes your name, phone number, password and sign-in details. This can't be undone.">
+      <div className="flex flex-col gap-4">
+        <FormMessage>{formError}</FormMessage>
+        {!preview ? (
+          <Button variant="outline" className="self-start" onClick={start}>
+            Delete my account…
+          </Button>
+        ) : !preview.canDelete ? (
+          <FormMessage tone="error">
+            {preview.pendingOrders > 0 ? "You have an order awaiting payment. Pay for it or cancel it first. " : null}
+            {preview.lastSuperAdmin ? "You're the only super-admin. Make someone else a super-admin first. " : null}
+            {preview.soleAdminOf.length > 0 ? (
+              <>
+                You&apos;re the only admin of {preview.soleAdminOf.map((e) => e.title).join(", ")}. Add another admin to{" "}
+                {preview.soleAdminOf.length === 1 ? "it" : "each"} first.
+              </>
+            ) : null}
+          </FormMessage>
+        ) : (
+          <div className="flex flex-col gap-3 text-sm">
+            <ul className="list-disc pl-5 text-muted-foreground">
+              <li>
+                {preview.upcomingTickets === 0
+                  ? "You have no upcoming tickets."
+                  : `${preview.upcomingTickets} upcoming ticket${preview.upcomingTickets === 1 ? "" : "s"} will be cancelled and the seats released.`}
+              </li>
+              {preview.refundTickets > 0 ? (
+                <li>
+                  {preview.refundTickets} of them {preview.refundTickets === 1 ? "was" : "were"} paid for: the organiser is notified to refund
+                  them.
+                </li>
+              ) : null}
+              <li>You&apos;ll leave every event team and be signed out everywhere.</li>
+              <li>Paid orders, invoices and receipts are kept, because tax law requires it.</li>
+            </ul>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+              I understand this can&apos;t be undone.
+            </label>
+            <div className="flex gap-2">
+              <Button variant="destructive" disabled={!confirmed || busy} onClick={remove}>
+                {busy ? "Deleting…" : "Delete account"}
+              </Button>
+              <Button variant="ghost" onClick={() => { setPreview(null); setConfirmed(false); }}>
+                Cancel
+              </Button>
+            </div>
+          </div>
         )}
         {dialog}
       </div>

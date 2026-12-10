@@ -587,7 +587,14 @@ func TestIT_ThrottleExpiryAndAmbiguousCreate(t *testing.T) {
 }
 
 func TestIT_RecoverOrdersAfterRestore(t *testing.T) {
+	t.Run("full recon rows", func(t *testing.T) { testRecover(t, false) })
+	// The real sandbox returns recon rows without order_tags or payment status.
+	t.Run("sandbox-shaped recon rows", func(t *testing.T) { testRecover(t, true) })
+}
+
+func testRecover(t *testing.T, sparse bool) {
 	f := newFixture(t)
+	f.mock.SparseRecon = sparse
 	ctx := context.Background()
 	e := f.event(t, 15000, 10)
 	since := f.clock().Add(-time.Minute)

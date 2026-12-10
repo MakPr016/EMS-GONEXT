@@ -27,6 +27,8 @@ import (
 	"gonext/internal/maintenance"
 	"gonext/internal/ratelimit"
 	"gonext/internal/secure"
+	"gonext/internal/sentry"
+	"gonext/internal/turnstile"
 )
 
 // HandlerFunc is a handler that may return an error; *APIError values are rendered as-is,
@@ -49,6 +51,7 @@ type settings struct {
 	noBypass        bool
 	limits          []ratelimit.Rule
 	contentTypes    []string
+	human           bool
 }
 
 // Option configures Wrap.
@@ -76,6 +79,26 @@ func AcceptTypes(types ...string) Option {
 // Limit adds a per-client-IP rate limit.
 func Limit(rule ratelimit.Rule) Option {
 	return func(s *settings) { s.limits = append(s.limits, rule) }
+}
+
+// RequireHuman checks a Cloudflare Turnstile token (X-Turnstile-Token) when TURNSTILE_SECRET
+// is set; otherwise it does nothing. Runs after rate limits, so bots can't spend our quota.
+func RequireHuman() Option { return func(s *settings) { s.human = true } }
+
+// ErrHumanCheck is returned when the Turnstile token is missing or refused.
+var ErrHumanCheck = Err(http.StatusForbidden, "human_check_failed", "Please complete the check and try again")
+
+// CheckHuman verifies the request's Turnstile token (no-op when Turnstile is off). Handlers that
+// authenticate call it after authentication instead of using RequireHuman, so a request retried
+// after a token refresh doesn't spend the single-use token on a 401.
+func CheckHuman(r *http.Request, cfg *config.Core) *APIError {
+	if !turnstile.Enabled() {
+		return nil
+	}
+	if err := turnstile.Verify(r.Context(), turnstile.Secret(), r.Header.Get(turnstile.Header), ClientIP(r, cfg.TrustedProxies).String()); err != nil {
+		return ErrHumanCheck
+	}
+	return nil
 }
 
 var reqIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
@@ -117,8 +140,11 @@ func Wrap(h HandlerFunc, opts ...Option) http.HandlerFunc {
 
 		defer func() {
 			if p := recover(); p != nil {
-				logx.L(ctx).Error("panic in handler", "panic", fmt.Sprint(p), "stack", string(debug.Stack()),
+				stack := string(debug.Stack())
+				logx.L(ctx).Error("panic in handler", "panic", fmt.Sprint(p), "stack", stack,
 					"method", r.Method, "path", r.URL.Path)
+				sentry.Capture(ctx, sentry.Event{Level: "fatal", Message: "panic in handler", Err: fmt.Sprint(p), Stack: stack,
+					Tags: map[string]string{"request_id": id, "method": r.Method, "path": r.URL.Path}})
 				if !w.wrote {
 					WriteError(w, r, ErrInternal)
 				}
@@ -161,6 +187,13 @@ func Wrap(h HandlerFunc, opts ...Option) http.HandlerFunc {
 			}
 		}
 
+		if s.human {
+			if e := CheckHuman(r, cfg); e != nil {
+				WriteError(w, r, e)
+				return
+			}
+		}
+
 		if err := h(w, r); err != nil {
 			var ae *APIError
 			var mbe *http.MaxBytesError
@@ -170,6 +203,8 @@ func Wrap(h HandlerFunc, opts ...Option) http.HandlerFunc {
 				ae = ErrPayloadTooBig
 			default:
 				logx.L(ctx).Error("handler error", "err", err, "method", r.Method, "path", r.URL.Path)
+				sentry.Capture(ctx, sentry.Event{Message: "handler error", Err: err.Error(),
+					Tags: map[string]string{"request_id": id, "method": r.Method, "path": r.URL.Path}})
 				ae = ErrInternal
 			}
 			if !w.wrote {

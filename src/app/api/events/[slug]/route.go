@@ -9,5 +9,5 @@ import (
 
 // GET /api/events/[slug]
 func GET(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(events.HandlePublicGet)(w, r)
+	httpx.Wrap(events.HandlePublicGet, httpx.LimitPublicRead)(w, r)
 }

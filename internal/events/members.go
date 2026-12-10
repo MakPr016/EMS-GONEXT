@@ -228,3 +228,91 @@ func (s *Service) RemoveMember(ctx context.Context, a Actor, id, userID bson.Obj
 		return s.teamChange(tx, a, id, ActMemberRemoved, Change{Field: "member", From: bson.M{"userId": userID.Hex(), "role": m.Role}})
 	})
 }
+
+// TeamRef names an event in an account-deletion conflict.
+type TeamRef struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// SoleAdminOf lists the live (not deleted) events on which uid is the only admin. Such an
+// account can't be deleted until another admin is added (plan R3: DELETE /api/me → 409).
+func (s *Service) SoleAdminOf(ctx context.Context, uid bson.ObjectID) ([]TeamRef, error) {
+	cur, err := s.D.Collection(db.CollEventMembers).Find(ctx, bson.M{"userId": uid, "role": RoleAdmin})
+	if err != nil {
+		return nil, err
+	}
+	var ms []Member
+	if err := cur.All(ctx, &ms); err != nil {
+		return nil, err
+	}
+	out := []TeamRef{}
+	for _, m := range ms {
+		e, err := s.load(ctx, m.EventID)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		if e.Deleted() {
+			continue
+		}
+		n, err := s.countAdmins(ctx, m.EventID)
+		if err != nil {
+			return nil, err
+		}
+		if n <= 1 {
+			out = append(out, TeamRef{ID: e.ID.Hex(), Title: e.Title})
+		}
+	}
+	return out, nil
+}
+
+// LeaveAllTeams removes uid from the team of every live event, inside the caller's transaction,
+// logging a member_removed revision on each (actor: the leaving user). It fails with
+// ErrLastAdmin if that would leave an event without an admin. Memberships of deleted events are
+// kept (IDs only), so a restored event still has its admins.
+func (s *Service) LeaveAllTeams(tx context.Context, a Actor) (int, error) {
+	cur, err := s.D.Collection(db.CollEventMembers).Find(tx, bson.M{"userId": a.UserID})
+	if err != nil {
+		return 0, err
+	}
+	var ms []Member
+	if err := cur.All(tx, &ms); err != nil {
+		return 0, err
+	}
+	left := 0
+	for _, m := range ms {
+		e, err := s.load(tx, m.EventID)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			return left, err
+		}
+		if e.Deleted() {
+			continue
+		}
+		if m.Role == RoleAdmin {
+			if err := s.guardAdmins(tx, m.EventID); err != nil {
+				return left, err
+			}
+		}
+		if _, err := s.D.Collection(db.CollEventMembers).DeleteOne(tx, bson.M{"_id": m.ID}); err != nil {
+			return left, err
+		}
+		if m.Role == RoleAdmin {
+			if n, err := s.countAdmins(tx, m.EventID); err != nil {
+				return left, err
+			} else if n == 0 {
+				return left, ErrLastAdmin
+			}
+		}
+		if err := s.teamChange(tx, a, m.EventID, ActMemberRemoved, Change{Field: "member", From: bson.M{"userId": a.UserID.Hex(), "role": m.Role}}); err != nil {
+			return left, err
+		}
+		left++
+	}
+	return left, nil
+}

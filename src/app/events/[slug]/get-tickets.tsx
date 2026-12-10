@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import * as React from "react";
 import { Field, FormMessage } from "@/components/form";
 import { Button } from "@/components/ui/button";
+import { useTurnstile } from "@/components/turnstile";
 import { api, ApiError, hasSessionHint, type User } from "@/lib/api";
 import { formatPrice } from "@/lib/events";
 import { newIdempotencyKey, type OrderView } from "@/lib/orders";
@@ -16,6 +17,7 @@ type Props = { eventId: string; slug: string; pricePaise: number; maxPerOrder: n
 /** Ticket request form on the public event page (signed-in buyers). */
 export function GetTickets({ eventId, slug, pricePaise, maxPerOrder, seatsLeft }: Props) {
   const router = useRouter();
+  const human = useTurnstile();
   // The sign-in hint cookie is only readable in the browser; null while server-rendering.
   const hint = React.useSyncExternalStore(noop, hasSessionHint, () => null);
   const [meFailed, setMeFailed] = React.useState(false);
@@ -60,12 +62,13 @@ export function GetTickets({ eventId, slug, pricePaise, maxPerOrder, seatsLeft }
     try {
       const r = await api<{ order: OrderView }>("/api/orders", {
         body: { eventId, quantity: qty, attendeeNames: names, phone },
-        headers: { "Idempotency-Key": keyRef.current },
+        headers: { "Idempotency-Key": keyRef.current, ...human.headers },
       });
       router.push(`/orders/${r.order.orderNo}${r.order.status === "pending" ? "?pay=1" : ""}`);
     } catch (err) {
       setPending(false);
       keyRef.current = "";
+      human.reset();
       if (!(err instanceof ApiError)) return setError("Something went wrong. Check your connection and try again.");
       if (err.code === "hold_exists" && err.field) {
         return setError(
@@ -140,7 +143,8 @@ export function GetTickets({ eventId, slug, pricePaise, maxPerOrder, seatsLeft }
       ) : null}
       {fieldErr.quantity ? <p className="text-sm text-destructive">{fieldErr.quantity}</p> : null}
       <FormMessage>{error}</FormMessage>
-      <Button type="submit" className="h-10" disabled={pending}>
+      {human.widget}
+      <Button type="submit" className="h-10" disabled={pending || !human.ready}>
         {pending ? "Reserving…" : pricePaise === 0 ? "Confirm registration" : `Continue to pay ${formatPrice(pricePaise * qty)}`}
       </Button>
       <p className="text-mono-label text-muted-foreground">

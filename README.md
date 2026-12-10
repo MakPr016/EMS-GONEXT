@@ -61,10 +61,14 @@ npx next build                                  # must pass at the end of every 
 
 ```text
 internal/   Go packages: config, db, httpx (request pipeline), migrate, backup, doctor, cron, …
-cmd/        Ops CLIs: migrate, seed, backup, restore, doctor, ops
+cmd/        Ops CLIs: migrate, seed, backup, restore (and the weekly drill), doctor, ops, purge-payloads
 src/app/    Next.js pages and Go/TS route handlers (src/app/api/**/route.go)
 dev/        Dev-only Mongo init scripts and S3 config
 ```
+
+## Production
+
+Deploying and running gonext: [docs/deployment.md](docs/deployment.md) (topology, database users, configuration, deploy order, scheduled jobs, launch checklist). Security model and decisions: [SECURITY.md](SECURITY.md). Backups and restores: [docs/backups.md](docs/backups.md), [docs/runbooks/](docs/runbooks/).
 
 ## Operations endpoints
 

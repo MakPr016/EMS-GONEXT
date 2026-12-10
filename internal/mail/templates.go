@@ -126,6 +126,14 @@ The organiser of {{.Title}} has cancelled the ticket for {{.Attendee}} ({{.Ticke
 {{.Link}}`,
 		Action: "View order",
 	},
+	"account_deleted": {
+		Subject: "Your account has been deleted",
+		Text: `Hi {{.Name}},
+
+Your account has been deleted as you asked. We've removed your name, phone number, password and sign-in details, and signed you out everywhere.{{if .Tickets}} {{.Tickets}} upcoming ticket(s) were cancelled.{{end}}{{if .Refunds}} {{.Refunds}} paid order(s) were flagged for a refund, which the organiser processes.{{end}}
+
+We keep paid orders, invoices and receipts because tax law requires it. If you didn't ask for this, reply to this email.`,
+	},
 }
 
 var layout = htmltpl.Must(htmltpl.New("layout").Parse(`<!doctype html><html><body style="margin:0;background:#fffbf5;font-family:Inter,Arial,sans-serif;color:#262626">

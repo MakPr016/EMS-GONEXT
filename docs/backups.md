@@ -80,13 +80,25 @@ go run ./cmd/restore <backupId> [--target-db NAME] [--collections a,b]
 
 Schedule these from an **ops host or CI runner**, never from the app, because the app has no guaranteed background work:
 
-| When | Command |
-|---|---|
-| Every 6 h | `cmd/backup create --reason scheduled` |
-| Daily | `cmd/backup prune` |
-| Weekly | Restore drill: `cmd/restore <latest> --target-db drill_<date>`, then drop the database and record the duration. Built in Phase 7. |
+| When | Command | Alerts on failure |
+|---|---|---|
+| Every 6 h | `cmd/backup create --reason scheduled` | `backup_failed` |
+| Hourly | `cmd/backup check --max-age 7h`: the newest **verified** backup must be under 7 h old | `backup_stale` |
+| Daily | `cmd/backup prune` | — (non-zero exit) |
+| Weekly | `cmd/restore drill`: restores the newest verified backup into `<db>_drill_<time>`, runs `migrate verify` and `doctor --restored`, prints the restore time, then drops the drill database and its role | `restore_drill_failed` |
 
-`cmd/backup` alerts through `ALERT_WEBHOOK_URL` when a backup fails.
+Alerts go to `ALERT_WEBHOOK_URL` (and Sentry when `SENTRY_DSN` is set). Keep each run's output: the drill's `DRILL OK … restore=… total=…` line is the RTO evidence. In the Phase 7 dev drill, a 54 KB backup restored and passed every strict check in 9 s.
+
+Example crontab on the ops host (each line loads that job's environment from a root-only file):
+
+```cron
+0 */6 * * *  cd /opt/gonext && . ./ops-backup.env  && ./bin/backup create --reason scheduled
+15 * * * *   cd /opt/gonext && . ./ops-backup.env  && ./bin/backup check --max-age 7h
+30 3 * * *   cd /opt/gonext && . ./ops-backup.env  && ./bin/backup prune
+0 4 * * 0    cd /opt/gonext && . ./ops-restore.env && ./bin/restore drill
+```
+
+The drill needs the age identity, so it runs where restores run (`ops-restore.env`), never on an app server.
 
 ## Key custody and personal data
 

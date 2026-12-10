@@ -38,7 +38,9 @@ Note every command and its output in the incident document.
    MIGRATE_MONGODB_URI=<target> go run ./cmd/ops outbox requeue --kind <kind> --ids <id1,id2>
    ```
 
-5. **Verify again.**
+5. **Create the database users on the target.** Users are scoped to a database, so the `app`, `migrator`, `doctor` and `maint` users of the old database don't exist on `gonext_restore_<…>`. Create them with the restorer's user-admin rights, with the roles from `go run ./cmd/migrate roles` (or restore into a new cluster under the original database name, where they come with the restore). Then point `MIGRATE_MONGODB_URI` and `DOCTOR_MONGODB_URI` at the target for the remaining steps.
+
+   **Verify again.**
    ```bash
    MIGRATE_MONGODB_URI=<migrator on target> go run ./cmd/migrate verify
    DOCTOR_MONGODB_URI=<doctor on target> go run ./cmd/doctor --restored --db gonext_restore_<…>
@@ -67,6 +69,7 @@ Note every command and its output in the incident document.
      - Finally it reconciles every order still awaiting payment.
    - **Output:** a report (`scanned · recovered · stub accounts · transitioned · needs refund`). Every rebuilt order and every change is written to `audit_logs`.
    - It is idempotent, so the overlap is safe and it can be re-run.
+   - **Sandbox finding (Phase 7):** Cashfree's recon rows came back with `order_tags` and the payment status set to null. The tool therefore uses recon only to find order IDs, then reads each order (`GET /orders/{id}`) and its payments. The full sequence was tested on the sandbox: back up, a new user pays, restore, `post-restore`, `recover-orders`. Result: the order came back `paid` with its 2 tickets, the buyer came back as a stub account, a second run changed nothing, and `doctor --restored` was clean.
 
 9. **Smoke test with a bypass token.**
    ```bash

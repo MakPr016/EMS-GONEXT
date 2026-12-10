@@ -9,5 +9,5 @@ import (
 
 // GET /api/media/[...key]
 func GET(w http.ResponseWriter, r *http.Request) {
-	httpx.Wrap(events.HandleMedia)(w, r)
+	httpx.Wrap(events.HandleMedia, httpx.LimitMedia)(w, r)
 }

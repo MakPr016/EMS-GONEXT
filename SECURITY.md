@@ -1,6 +1,6 @@
 # Security
 
-This file is written phase by phase. It is final at Phase 7 (hardening). Status: **Phase 6 (stats and admin)**.
+Written phase by phase; **final as of Phase 7 (hardening)**. Operators: see also [docs/deployment.md](docs/deployment.md).
 
 ## Threat model (summary)
 
@@ -137,6 +137,136 @@ This file is written phase by phase. It is final at Phase 7 (hardening). Status:
 - **Flag changes.** Promoting, demoting and disabling need a step-up (password and TOTP within 5 minutes); "may create events" doesn't. The last active super-admin can't be demoted or disabled, and nobody can disable themselves (one transaction with a guard document against write skew). Promotion, demotion and disabling bump `tokenVersion`, so the person's access token stops working at once; disabling also revokes every refresh session. Every change is audited (`user_flags_changed`, flags only).
 - **Daily integrity check.** The `doctor_lite` cron job runs the cheap doctor checks once per 24 hours (a marker in `stats_cache`; the app can't write `system`) and raises a `doctor_failed` alert for each failure. The full doctor (`cmd/doctor`) adds orphaned-record, ticket-state, refund-flag and failed-job checks.
 
+## Content Security Policy and headers (Phase 7)
+
+**Decision.** There are two policies built from one directive list, `internal/csp/policy.json`, which both the Go proxy and `next.config.ts` read.
+
+| Pages | `script-src` | Set by |
+|---|---|---|
+| Signed-in areas: `/manage/*`, `/my/*`, `/admin/*`, `/orders/*` (checkout) | `'self' 'nonce-<per request>' 'strict-dynamic'` | `src/proxy.go` |
+| Everything else (`/`, `/events/*`, auth pages, `/privacy`) | `'self' 'unsafe-inline'`, plus SRI on build-time chunks | `next.config.ts` |
+
+**Nonce policy.** The proxy generates a 128-bit nonce for every request. It puts the policy on the downstream request (where Next.js reads the nonce and adds it to every script it renders) and on the response.
+- **No static shell.** These layouts are request-time only (`instant = false` + `connection()`), so no prerendered HTML is ever served without the nonce.
+- **Verified.** The smoke test loads `/manage`, an event's history and stats tabs, `/my/tickets`, `/my/account`, `/my/orders` and `/orders/<no>`. On each page there is exactly one CSP header, and every `<script>` (13–17 per page) carries that request's nonce.
+- **Fallback not needed.** The decided fallback (the public policy on these paths) was not triggered.
+
+**Public policy.** Cached pages can't carry a per-request nonce, and Next's SRI covers only build-time files, not the inline RSC payload. That is why these pages keep `'unsafe-inline'`.
+- **Low risk:** Markdown is rendered without raw HTML and sanitised, so little injected markup ever reaches these pages.
+- **SRI coverage (finding):** `experimental.sri` adds `integrity` to the framework chunks, but not yet to every page chunk under Turbopack. Those chunks are same-origin.
+
+**Directives common to both policies:**
+- `default-src 'self'`; `object-src 'none'`; `base-uri 'none'`; `frame-ancestors 'none'`;
+- `form-action 'self'` plus Cashfree's checkout hosts;
+- `img-src 'self' data: blob: https:` (cover images and previews); `style-src 'self' 'unsafe-inline'` (inline style attributes and toasts);
+- `upgrade-insecure-requests` when `APP_URL` is https;
+- `'unsafe-eval'` only under `next dev`.
+
+**Cashfree origins** were read from the v3 SDK, since Cashfree doesn't document them:
+- `script-src`: `sdk.cashfree.com`.
+- `connect-src`: `sandbox.cashfree.com`, `api.cashfree.com`, `payments(-test).cashfree.com`.
+- `frame-src`: `sdk.cashfree.com`, `sandbox.cashfree.com`, `api.cashfree.com`.
+- `form-action`: `sandbox.cashfree.com`, `api.cashfree.com` (checkout posts a form there).
+
+They are in both policies, because client-side navigation keeps the policy of the first page loaded: an event page that soft-navigates to `/orders/<no>` runs checkout under the public policy. Turnstile's origin (`challenges.cloudflare.com`) is added only when Turnstile is configured. Still to do: a browser check of the hosted checkout for console violations, which the server-side smoke tests can't see.
+
+**Other headers, on every response:**
+- `Strict-Transport-Security: max-age=63072000; includeSubDomains`;
+- `X-Content-Type-Options: nosniff`; `X-Frame-Options: DENY`;
+- `Referrer-Policy: strict-origin-when-cross-origin`; `Cross-Origin-Opener-Policy: same-origin`;
+- no `X-Powered-By`.
+
+`Permissions-Policy` is `camera=(), microphone=(), geolocation=(), payment=(self)` everywhere, and `camera=(self)` only on the check-in page (the later entry wins). API responses carry no page CSP; media and file responses set their own restrictive headers.
+
+## Rate limits (Phase 7: complete matrix)
+
+**How they work.** Fixed-window counters in MongoDB, keyed on the client IP.
+- **Client IP:** the right-most untrusted `X-Forwarded-For` hop from a loopback or `TRUSTED_PROXY_CIDRS` peer.
+- **Best effort:** when the database is unavailable, requests are allowed and a warning is logged.
+- **Every API route has a per-IP limit, except the health checks.** Load balancers poll those, and they read nothing sensitive.
+
+| Per IP | Limit | Routes |
+|---|---|---|
+| `register` | 10 / h | register |
+| `login`, `login_totp` | 20 / 5 min | login, second factor |
+| `email_request` | 10 / h | forgot password, resend verification |
+| `email_token` | 20 / 10 min | verify email, reset password, claim |
+| `account_security` | 20 / 10 min | change password, step-up, 2FA setup/enable/disable, recovery codes |
+| `refresh` | 120 / min | token refresh |
+| `session` | 300 / min | `auth/me`, logout |
+| `account_delete` | 30 / 10 min | `me` (DELETE), `me/deletion` |
+| `public_read` | 600 / min | events list, event, availability |
+| `media_read` | 1200 / min | cover images |
+| `order_create` | 30 / 10 min | create order, admin-issued tickets |
+| `order_read` | 240 / min | orders list and order |
+| `order_verify` | 60 / min | verify, cancel, mock payment |
+| `webhook` / `webhook_bad` | 600 / min, and 30 / 10 min for bad or stale signatures | Cashfree webhook |
+| `ticket_read` | 240 / min | tickets, ticket, QR, attendees |
+| `ticket_file` / `invoice_file` | 60 / min | ticket, invoice and receipt PDFs |
+| `checkin` | 1200 / min | check-in, undo, void (busy doors share one IP) |
+| `event_write` | 120 / 10 min | event create/edit/publish/cancel/delete/restore, team, cover |
+| `media_upload` | 30 / h | cover upload |
+| `manage_read` | 600 / min | history, revisions, jobs, event orders |
+| `stats` | 240 / min | event stats, overview, refunds |
+| `export` | 30 / 10 min | CSV and zip exports |
+| `admin_users` | 120 / min | user directory and changes |
+| `ops` | 60 / min | cron, bypass cookie (wrong secrets get 404) |
+
+| Per account or address | Limit |
+|---|---|
+| `login_account` | 10 failed logins / 15 min |
+| `email` (per target address) | 3 emails / h for verify, reset, claim and register notices |
+| `order_create_user` / `order_read_user` | 20 / 10 min, 120 / min |
+| `manual_issue_user`, `media_upload_user`, `export_user`, `team_ticket_user` | 60 / 10 min, 30 / h, 20 / 10 min, 600 / min |
+
+**Server-rendered pages.** Pages call the API from the Next.js server, so the per-IP limits saw the server's own address. That would have put every visitor in one shared bucket: the uncached availability call on each event page view alone would have hit 600 / min across the whole site.
+- **Fix:** server-side calls now forward the visitor's `X-Forwarded-For`.
+- **Production:** set `INTERNAL_APP_URL` (e.g. `http://127.0.0.1:3000`) so these calls don't pass through the public proxy, which would overwrite the header.
+- **Cached catalogue reads** run at most once a minute per key, and are keyed on the server.
+
+## Bot protection (Phase 7)
+
+Cloudflare Turnstile is optional. It is on when `TURNSTILE_SECRET` (runtime) and `NEXT_PUBLIC_TURNSTILE_SITE_KEY` (build time) are both set.
+- **Where:** register, forgot password, resend verification and order creation. The token travels in `X-Turnstile-Token` and is single use.
+- **Order creation:** the check runs *after* sign-in, so a request retried after a token refresh doesn't spend the token on a 401. An idempotent replay of an existing order skips the check.
+- **Refused:** missing, invalid or reused tokens get `403 human_check_failed`.
+- **Fails open:** if Cloudflare itself is unreachable (timeout or 5xx), the request is allowed and a warning is logged. Rate limits still apply, and a Cloudflare outage must not stop sign-ups or sales.
+- **Not on login:** login is covered by the per-IP and per-account limits.
+
+## Error reporting (Phase 7)
+
+`SENTRY_DSN` (optional) sends panics, unexpected handler errors (500s) and every `alert.Raise` to Sentry.
+- **Client:** a minimal standard-library client for the envelope endpoint, with no SDK dependency and a 2 s timeout. It sends only on the error path.
+- **What is sent:** message, error text, method, path (no query string), request ID, release and environment.
+- **Never sent:** cookies, headers, bodies, IP addresses or user details. Alert attributes are IDs only (checked for every alert kind).
+- **Browser errors** are not reported.
+
+## Privacy and retention (DPDP; Phase 7)
+
+**Account deletion** (`DELETE /api/me`, with a password and 2FA step-up in the last 5 minutes). The account page first shows what will happen (`GET /api/me/deletion`).
+
+It is **refused with 409** while the person:
+- has an order awaiting payment;
+- is the only admin of a live event;
+- is the last active super-admin.
+
+The last-super-admin and last-event-admin checks use the same guard documents as the role changes, so concurrent changes can't skip them.
+
+In one transaction it:
+- removes the person from every live event team (a `member_removed` revision each);
+- cancels tickets for events that haven't ended (`cancelSource: account_deleted`), returning the seats to sale;
+- flags paid orders for refund of those tickets (`refundReason: account_deleted`, `refundPaise`);
+- clears the buyer and attendee names on orders that never became financial records (failed, expired, cancelled), and the addresses on sent outbox rows;
+- sets the email to `deleted+<id>@invalid` and the name to "Deleted user", removes phone, password and 2FA, disables the account, revokes every session, deletes email tokens and bumps `tokenVersion`;
+- emails a confirmation to the old address and writes an `account_deleted` audit row (counts only).
+
+**Kept as accounting records** (`docs/ca-review.md`): buyer snapshots on paid orders, invoices and receipts. Tested end to end, including strict doctor afterwards.
+
+**Retention:**
+- **Payment payloads:** `cmd/purge-payloads`, as the `maint` user, clears `payment_events.rawPayload` older than `PAYMENT_PAYLOAD_RETENTION_DAYS` (default 180, minimum 30) and keeps the row as the audit trail. The `maint` user can't delete rows or read any other collection (tested).
+- **Mail:** the `outbox_retention` cron job deletes delivered mail rows after 30 days and failed or restore-skipped rows after 90.
+- **Backups:** follow the retention table in `docs/backups.md`.
+
 ## Database users
 
 | User | Role | Used by |
@@ -155,6 +285,7 @@ The app must never connect as a privileged user in production.
 - Encrypted with age to a public recipient. **The private key is never on app servers.**
 - SHA-256 is checked **before** decryption on every restore and deep verify.
 - Restores go into a new database with maintenance switched on.
+- Restores are drilled weekly (`cmd/restore drill`: newest verified backup → throwaway database → `migrate verify` + `doctor --restored` → dropped), and `cmd/backup check` alerts when the newest verified backup is older than 7 h.
 - `cmd/ops post-restore` revokes all sessions, bumps every user's `tokenVersion`, deletes email tokens, and marks pre-backup pending outbox rows `skipped_restore`.
 
 See `docs/backups.md`.
@@ -170,7 +301,9 @@ See `docs/backups.md`.
 - **404 status for request-time lookups (Phase 2 finding).** With Cache Components the static shell is sent before a request-time `notFound()` runs, so such pages return 200 with `<meta name="robots" content="noindex">` (documented Next behaviour).
   - **Public event pages** get a real 404 from `src/proxy.go`, which checks the slug (cached per process: 10 s for hits, 5 s for misses). Right after a deletion, the page can return 200 with the not-found content for up to 10 s, never the event itself (tested).
   - **Management pages** keep the 200 + `noindex` not-found page. The API behind them returns 404.
-- **CSP:** decided in Phase 7. A nonce from `proxy.go` on dynamic pages, `'unsafe-inline'` plus SRI on public cached pages, and a recorded fallback if nonces fail.
+- **CSP (Phase 7):** nonces on signed-in pages, `'unsafe-inline'` plus SRI on public pages. See "Content Security Policy and headers". The fallback was not needed.
+- **Cashfree recon rows are sparse (Phase 7 finding).** In the sandbox, `POST /pg/recon` rows carry `order_tags`, `customer_id` and the payment status as null, contrary to the docs. `recover-orders` now uses recon only to find order IDs, then reads `GET /orders/{id}` and its payments. Tested with the sandbox cutover drill (`docs/runbooks/restore.md`), and the mock can return the same sparse shape for tests.
+- **Restored databases need their own users.** Users are scoped to a database, so after a restore into a new database name the `app`, `migrator`, `doctor` and `maint` users must be created there (restore runbook, step 5).
 
 ## Known limits (running list)
 
@@ -183,3 +316,8 @@ See `docs/backups.md`.
 - Invoice numbers follow `paidAt` order only within the 2-minute settle window. A reissued invoice is numbered in the FY of its reissue date, after invoices already numbered.
 - Voiding a ticket on a paid order doesn't issue a credit note or change the invoice (`docs/ca-review.md` #6).
 - Invoice and receipt PDFs use the standard Latin fonts: names in other scripts print as "?".
+- Public pages allow inline scripts (`'unsafe-inline'`); client-side navigation keeps the first page's policy, so a session that starts on a public page runs signed-in pages under the public policy until a full reload.
+- SRI covers framework chunks but not every page chunk (Next's experimental SRI under Turbopack).
+- Turnstile fails open when Cloudflare is unreachable.
+- Server errors only are reported to Sentry; browser errors are not.
+- Rate limits are fixed-window counters in MongoDB: best effort, and an attacker with many IPs is limited only by the per-account rules.

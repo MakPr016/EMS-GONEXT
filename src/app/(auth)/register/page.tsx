@@ -5,12 +5,14 @@ import * as React from "react";
 import { AuthCard } from "@/components/auth-card";
 import { Field, FormMessage, useApiErrors } from "@/components/form";
 import { Button } from "@/components/ui/button";
+import { useTurnstile } from "@/components/turnstile";
 import { api } from "@/lib/api";
 
 export default function RegisterPage() {
   const [busy, setBusy] = React.useState(false);
   const [sent, setSent] = React.useState<string | null>(null);
   const { fieldErrors, formError, reset, show } = useApiErrors();
+  const human = useTurnstile();
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -27,9 +29,11 @@ export default function RegisterPage() {
           consent: f.get("consent") === "on",
         },
         retry: false,
+        headers: human.headers,
       });
       setSent(r.message);
     } catch (err) {
+      human.reset();
       show(err);
     } finally {
       setBusy(false);
@@ -69,7 +73,8 @@ export default function RegisterPage() {
           </span>
         </label>
         {fieldErrors.consent ? <p className="text-sm text-destructive">{fieldErrors.consent}</p> : null}
-        <Button type="submit" size="lg" disabled={busy}>
+        {human.widget}
+        <Button type="submit" size="lg" disabled={busy || !human.ready}>
           {busy ? "Creating account…" : "Create account"}
         </Button>
         <p className="text-sm text-muted-foreground">

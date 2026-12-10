@@ -28,6 +28,9 @@ type Mock struct {
 	Now    func() time.Time
 	// FailCreate makes CreateOrder fail (tests): "definitive" → 400, "ambiguous" → timeout-like.
 	FailCreate string
+	// SparseRecon makes Recon rows look like the real sandbox's (verified 2026-12-10):
+	// order_tags, customer_id and the payment status are null.
+	SparseRecon bool
 }
 
 type mockDoc struct {
@@ -197,6 +200,9 @@ func (m *Mock) Recon(ctx context.Context, start, end time.Time, cursor string, l
 			r.Customer = d.Customer
 			r.Payment.CFPaymentID, r.Payment.Status, r.Payment.PaymentAmount = FlexString(p.ID), p.Status, float64(p.AmountPaise)/100
 			r.Payment.PaymentCurrency, r.Payment.PaymentTime, r.Payment.PaymentGroup = d.Currency, p.At.Format(time.RFC3339), "upi"
+			if m.SparseRecon {
+				r.Order.OrderTags, r.Customer.CustomerID, r.Payment.Status = nil, "", ""
+			}
 			page.Data = append(page.Data, r)
 		}
 	}

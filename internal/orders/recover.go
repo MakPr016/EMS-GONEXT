@@ -74,7 +74,17 @@ func (s *Service) Recover(ctx context.Context, since time.Time, dryRun bool, act
 	for _, id := range ids {
 		r := found[id]
 		o, err := s.ByNo(ctx, id)
-		if errors.Is(err, ErrNotFound) {
+		missing := errors.Is(err, ErrNotFound)
+		if missing || (err == nil && o.Status != StatusPaid && o.Status != StatusPaidNeedsRefund) {
+			// Recon rows are only used to discover order IDs: in the sandbox (verified 2026-12-10)
+			// they carry order_tags = null and payment status = null. The order and payments
+			// endpoints are authoritative.
+			if err := s.enrich(ctx, r, missing); err != nil {
+				rep.Errors = append(rep.Errors, id+": "+err.Error())
+				continue
+			}
+		}
+		if missing {
 			if dryRun {
 				rep.Recovered++
 				continue
@@ -117,6 +127,48 @@ func (s *Service) Recover(ctx context.Context, since time.Time, dryRun bool, act
 		s.countTransition(ctx, o, before, rep, actor)
 	}
 	return rep, nil
+}
+
+// enrich fills in what recon rows lack: the order's tags and customer (needed to rebuild a
+// missing order) and its successful payment, if any.
+func (s *Service) enrich(ctx context.Context, r *recoveredOrder, needOrder bool) error {
+	if needOrder && r.tags["eventId"] == "" {
+		co, err := s.CF.GetOrder(ctx, r.id)
+		if err != nil {
+			return fmt.Errorf("cashfree get order: %w", err)
+		}
+		r.tags = co.OrderTags
+		if co.Customer != nil {
+			c := *co.Customer
+			if r.customer.CustomerEmail != "" {
+				c.CustomerEmail = r.customer.CustomerEmail
+			}
+			if r.customer.CustomerPhone != "" {
+				c.CustomerPhone = r.customer.CustomerPhone
+			}
+			if r.customer.CustomerName != "" {
+				c.CustomerName = r.customer.CustomerName
+			}
+			r.customer = c
+		}
+		if p := cashfree.Paise(co.OrderAmount); p > 0 {
+			r.amount = p
+		}
+	}
+	if r.success == nil {
+		ps, err := s.CF.GetPayments(ctx, r.id)
+		if err != nil {
+			return fmt.Errorf("cashfree get payments: %w", err)
+		}
+		for i := range ps {
+			if ps[i].PaymentStatus == cashfree.PaymentSuccess {
+				p := ps[i]
+				r.success = &p
+				break
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) countTransition(ctx context.Context, o *Order, before string, rep *RecoverReport, actor string) {

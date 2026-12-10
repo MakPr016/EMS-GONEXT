@@ -21,6 +21,7 @@ import (
 	"gonext/internal/media"
 	"gonext/internal/orders"
 	"gonext/internal/outbox"
+	"gonext/internal/privacy"
 )
 
 func ordersRun(f func(*orders.Service, context.Context) (int64, int64, error)) func(context.Context, *mongo.Database, time.Time) (cron.Summary, error) {
@@ -91,6 +92,15 @@ func init() {
 		Order: 80,
 		Run: func(ctx context.Context, d *mongo.Database, now time.Time) (cron.Summary, error) {
 			n, err := auth.SweepSuccessors(ctx, d, now)
+			return cron.Summary{Processed: n}, err
+		},
+	})
+	cron.Register(cron.Job{
+		// DPDP retention: delivered mail after 30 days, failed after 90 (plan Phase 7).
+		Name:  "outbox_retention",
+		Order: 85,
+		Run: func(ctx context.Context, d *mongo.Database, now time.Time) (cron.Summary, error) {
+			n, err := privacy.SweepOutbox(ctx, d, now, 1000)
 			return cron.Summary{Processed: n}, err
 		},
 	})
